@@ -62,6 +62,7 @@ class Agent:
         self.cfg = cfg
         self.confirm = confirm
         self.notify = notify
+        self.tools_run: list[tuple[str, dict]] = []   # tools run since the app last cleared it
 
     def _system(self) -> dict:
         a = self.cfg.get("assistant", {})
@@ -136,6 +137,7 @@ class Agent:
         tool = self.tools.get(name)
         if tool is None:
             return f"Error: no tool named {name}."
+        self.tools_run.append((name, dict(args)))
         summary = tool.summary(args)
         if tool.safety == Safety.CONFIRM:
             ok = bool(self.confirm) and await self.confirm(summary)

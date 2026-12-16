@@ -25,15 +25,59 @@ log = logging.getLogger("owen.app")
 
 
 # Whisper spells "Owen" many ways; allow it after up to 3 lead-in words ("hey", "okay so", ...).
+# "Open" only counts as the name when punctuation follows ("Open, play music."), so a plain
+# "Open YouTube." stays a command, not a wake word.
 _WAKE_RE = re.compile(
     r"^\W*(?:[\w']+\W+){0,3}?"
-    r"(?:owen|owan|owin|owyn|oen|o'wen|oh\W*wh?[ei]n|o\W+when|oven|rowan)(?:'?s)?\b\W*", re.I)
+    r"(?:(?:owen|owan|owin|owyn|owain|owenn|owwen|oen|ohen|o'wen|ewan|euan|"
+    r"oh\W*wh?[ei]n|o\W+when|o\W+wen|oven|rowan)(?:'?s)?\b\W*"
+    r"|open(?:'?s)?\s*[,.!?;:]+\s*)", re.I)
+
+_GREETING_RE = re.compile(r"^\W*(?:hey|hi|hello|ok|okay)\b\W*", re.I)
+
+# Words a real follow-up command starts with. Anything else heard right after media starts
+# is most likely the video or ad talking, so it is ignored.
+_COMMAND_START = {
+    "pause", "stop", "resume", "continue", "unpause", "play", "next", "skip", "previous", "back",
+    "go", "open", "close", "volume", "mute", "unmute", "turn", "louder", "quieter", "set", "cancel",
+    "search", "put", "find", "show", "what", "what's", "whats", "how", "who", "when", "where",
+    "tell", "remind", "send", "write", "read", "check", "never", "nevermind", "that's", "thanks",
+    "thank", "no", "yes", "change", "switch", "replay", "restart", "shuffle", "repeat", "can",
+    "could", "please", "youtube", "spotify",
+}
 
 
 def split_wake(text: str) -> str | None:
     """'Hey Owen, open YouTube.' -> 'open YouTube.'; 'Owen.' -> ''; no wake phrase -> None."""
     m = _WAKE_RE.match(text or "")
     return text[m.end():].strip() if m else None
+
+
+def strip_greeting(text: str) -> str:
+    """'Hey, open YouTube' -> 'open YouTube' (used for commands spoken without the name)."""
+    return _GREETING_RE.sub("", text or "", count=1).strip()
+
+
+def starts_media(tools_run: list[tuple[str, dict]]) -> bool:
+    """True if one of these tools started audio/video (a song, a video, YouTube, Spotify)."""
+    for name, args in tools_run:
+        if name == "play_on_youtube" or (name == "media" and args.get("action") in ("play", "next", "previous")):
+            return True
+        target = " ".join(str(v) for v in args.values()).lower()
+        if name in ("open_website", "open_app") and any(w in target for w in ("youtube", "spotify", "music")):
+            return True
+    return False
+
+
+def looks_like_command(text: str, router: Router | None = None) -> bool:
+    """Is this something said TO Owen (vs. a video/ad playing in the background)?"""
+    if split_wake(text) is not None:
+        return True
+    plain = strip_greeting(text)
+    if router is not None and router.match(plain):
+        return True
+    words = re.findall(r"[\w']+", plain.lower())
+    return bool(words) and words[0] in _COMMAND_START and len(words) <= 12
 
 
 def announce_text(title: str, status: str, result: str) -> str:
@@ -307,6 +351,10 @@ class Owen:
                 continue
             text = self.stt.transcribe(audio)
             rest = split_wake(text)
+            if rest is None and v.get("idle_commands", True):
+                plain = strip_greeting(text)
+                if plain and self.router.match(plain):
+                    rest = plain   # a clear command ("open YouTube") works even without the name
             if text:
                 log.info("idle heard: %r%s", text, "" if rest is not None else " (no 'Owen' - ignored)")
             if rest is not None:
@@ -322,21 +370,39 @@ class Owen:
             await asyncio.to_thread(beep, "wake", v.get("output_device"))
         self.mic.clear()
         timeout = v.get("start_timeout_seconds", 5)
+        media_on = False          # media just started: only act on command-like speech
+        deadline = 0.0
         while not self.stopping.is_set():
             if first:
                 text, first = first, ""
                 self.bus.set(State.THINKING)
             else:
-                text = await self.listen(start_timeout=timeout)
+                if media_on:
+                    timeout = max(0.0, deadline - time.monotonic())
+                    if timeout < 0.5:
+                        text = ""
+                    else:
+                        text = await self.listen(start_timeout=timeout)
+                else:
+                    text = await self.listen(start_timeout=timeout)
             if not text:
                 log.info("no speech heard - going idle (say \"Owen, ...\" or press push-to-talk)")
                 break
+            if media_on and not looks_like_command(text, self.router):
+                log.info("follow-up ignored (sounds like the video, not you): %r", text)
+                continue
             log.info("heard: %s", text)
+            rest = split_wake(text)
+            if rest:
+                text = rest
+            self.agent.tools_run.clear()
             reply = await self.handle(text)
             await self.say(reply)
-            timeout = v.get("follow_up_seconds", 6)
+            timeout = v.get("follow_up_seconds", 8)
             if timeout <= 0:
                 break
+            media_on = starts_media(self.agent.tools_run)
+            deadline = time.monotonic() + timeout
 
     async def run_voice(self) -> None:
         from owen.voice.audio import beep

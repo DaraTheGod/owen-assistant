@@ -1,6 +1,6 @@
 import pytest
 
-from owen.core.app import split_wake
+from owen.core.app import looks_like_command, split_wake, starts_media, strip_greeting
 from owen.llm.router import clean
 
 
@@ -18,6 +18,11 @@ from owen.llm.router import clean
     ("Rowan open Telegram", "open Telegram"),
     ("I know when to stop", None),
     ("Please open Chrome now", None),
+    ("Open, please open YouTube.", "please open YouTube."),
+    ("Hey open. Play some music", "Play some music"),
+    ("Ewan, pause", "pause"),
+    ("Oh wen open Spotify", "open Spotify"),
+    ("I opened the door.", None),
 ])
 def test_split_wake(heard: str, rest: str | None) -> None:
     assert split_wake(heard) == rest
@@ -42,3 +47,33 @@ def test_open_website_prefers_installed_app(monkeypatch: pytest.MonkeyPatch) -> 
     assert opened == []
     assert web.open_website("github") == "Opening github."
     assert opened == ["https://github.com"]
+
+
+def test_strip_greeting() -> None:
+    assert strip_greeting("Hey, open YouTube") == "open YouTube"
+    assert strip_greeting("open YouTube") == "open YouTube"
+
+
+@pytest.mark.parametrize("tools, want", [
+    ([("play_on_youtube", {"query": "lofi"})], True),
+    ([("media", {"action": "play"})], True),
+    ([("media", {"action": "pause"})], False),
+    ([("open_website", {"site": "youtube"})], True),
+    ([("open_app", {"name": "spotify"})], True),
+    ([("open_app", {"name": "telegram"})], False),
+    ([], False),
+])
+def test_starts_media(tools: list, want: bool) -> None:
+    assert starts_media(tools) is want
+
+
+@pytest.mark.parametrize("heard, want", [
+    ("Pause", True),
+    ("Owen, what is this song", True),
+    ("Next song please", True),
+    ("Basic cloud is no longer enough for AI growth", False),
+    ("Subscribe to my channel for more videos", False),
+    ("", False),
+])
+def test_looks_like_command(heard: str, want: bool) -> None:
+    assert looks_like_command(heard) is want

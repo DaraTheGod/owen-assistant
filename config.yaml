@@ -44,6 +44,7 @@ voice:
   ptt_hotkey: ctrl+alt+o             # push-to-talk; works with or without the wake model
   wake_threshold: 0.5
   spoken_wake_fallback: true        # no wake model? Whisper listens for "Owen, ..." instead
+  idle_commands: true               # clear commands ("open YouTube") work even without saying "Owen"
   input_device: null      # null = Windows default microphone (or a device name/number)
   output_device: null     # null = Windows default speakers
   stt_model: small.en
@@ -51,7 +52,7 @@ voice:
   silence_seconds: 1.0    # stop recording after this much quiet
   max_record_seconds: 20
   start_timeout_seconds: 5
-  follow_up_seconds: 6    # after replying, keep listening this long without the wake word
+  follow_up_seconds: 8    # after replying, keep listening this long without the wake word
   min_speech_rms: 0.01    # raise if background noise triggers recording; lower if Owen never hears you
   tts_voice: en-GB-RyanNeural
   tts_rate: "+5%"

@@ -106,6 +106,8 @@ RULES: list[Rule] = [
     # youtube
     (_r(r"(play|put on|search) (?P<q>.+?) (on|in|from) youtube"), lambda m: Match("play_on_youtube", {"query": m.group("q")})),
     (_r(r"youtube (?P<q>.+)"), lambda m: Match("play_on_youtube", {"query": m.group("q")})),
+    (_r(r"(play|put on) (me )?(a |an |any |some )?(?P<q>.*\b(songs?|music|remix(es)?|playlist|album|track|mix))"),
+     lambda m: Match("play_on_youtube", {"query": m.group("q")})),
     # timers / reminders
     (_r(r"remind me (in|after) (?P<n>" + NUM[1:-1] + r") (?P<unit>" + UNIT[1:-1] + r")( to| that| about)? ?(?P<label>.*)"), _timer),
     (_r(r"remind me (to |that |about )(?P<label>.+?) in (?P<n>" + NUM[1:-1] + r") (?P<unit>" + UNIT[1:-1] + r")"), _timer),

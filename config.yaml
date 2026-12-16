@@ -45,6 +45,7 @@ voice:
   wake_threshold: 0.5
   spoken_wake_fallback: true        # no wake model? Whisper listens for "Owen, ..." instead
   idle_commands: true               # clear commands ("open YouTube") work even without saying "Owen"
+  attentive_seconds: 90             # after a chat, command-like speech works without "Owen" this long
   input_device: null      # null = Windows default microphone (or a device name/number)
   output_device: null     # null = Windows default speakers
   stt_model: small.en

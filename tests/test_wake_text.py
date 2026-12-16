@@ -77,3 +77,27 @@ def test_starts_media(tools: list, want: bool) -> None:
 ])
 def test_looks_like_command(heard: str, want: bool) -> None:
     assert looks_like_command(heard) is want
+
+
+@pytest.mark.parametrize("heard, want", [
+    ("now play any remix song", True),
+    ("So can you scroll down a bit?", True),
+    ("Okay so, open Telegram", True),
+    ("Let me check closely.", False),
+    ("Basic cloud is no longer enough for AI growth", False),
+])
+def test_looks_like_command_fillers(heard: str, want: bool) -> None:
+    assert looks_like_command(heard) is want
+
+
+def test_strip_greeting_fillers() -> None:
+    assert strip_greeting("Okay so now, play music") == "play music"
+
+
+def test_router_play_song() -> None:
+    from owen.llm.router import Router
+    r = Router()
+    m = r.match("play any remix song")
+    assert m is not None and m.tool == "play_on_youtube" and "remix" in m.args["query"]
+    assert r.match("play the music").tool == "media"
+    assert r.match("play").tool == "media"

@@ -33,7 +33,10 @@ _WAKE_RE = re.compile(
     r"oh\W*wh?[ei]n|o\W+when|o\W+wen|oven|rowan)(?:'?s)?\b\W*"
     r"|open(?:'?s)?\s*[,.!?;:]+\s*)", re.I)
 
-_GREETING_RE = re.compile(r"^\W*(?:hey|hi|hello|ok|okay)\b\W*", re.I)
+# Greetings and filler people put before a command: "okay so now play ..." -> "play ..."
+_GREETING_RE = re.compile(
+    r"^\W*(?:(?:hey|hi|hello|ok|okay|alright|all right|now|so|and|then|also|um+|uh+|erm|well|"
+    r"actually|oh|right)\b\W*)+", re.I)
 
 # Words a real follow-up command starts with. Anything else heard right after media starts
 # is most likely the video or ad talking, so it is ignored.
@@ -44,6 +47,10 @@ _COMMAND_START = {
     "tell", "remind", "send", "write", "read", "check", "never", "nevermind", "that's", "thanks",
     "thank", "no", "yes", "change", "switch", "replay", "restart", "shuffle", "repeat", "can",
     "could", "please", "youtube", "spotify",
+    "scroll", "click", "type", "minimize", "maximize", "take", "make", "give", "start", "translate",
+    "explain", "summarize", "fix", "run", "save", "copy", "paste", "undo", "redo", "zoom", "lower",
+    "raise", "increase", "decrease", "reply", "call", "look", "add", "remove", "delete", "lock",
+    "would", "will", "try",
 }
 
 
@@ -110,6 +117,7 @@ class Owen:
         self.jobs = TaskManager(self.events)
         self.tools.discover(context={"llm": self.llm, "memory": self.memory, "cfg": cfg,
                                      "events": self.events, "tasks": self.tasks, "jobs": self.jobs})
+        self.last_talk_end = float("-inf")   # when the last conversation ended (attentive window)
         self.router = Router(available=lambda n: self.tools.get(n) is not None,
                              enabled=cfg.get("skills", {}).get("router_fast_path", True))
         self.on_open_settings: Callable[[], None] | None = None   # set by the GUI (thread-safe signal)
@@ -351,12 +359,17 @@ class Owen:
                 continue
             text = self.stt.transcribe(audio)
             rest = split_wake(text)
-            if rest is None and v.get("idle_commands", True):
-                plain = strip_greeting(text)
-                if plain and self.router.match(plain):
-                    rest = plain   # a clear command ("open YouTube") works even without the name
+            why = "said 'Owen'"
+            plain = strip_greeting(text)
+            if rest is None and plain:
+                attentive = time.monotonic() - self.last_talk_end < float(v.get("attentive_seconds", 90))
+                if v.get("idle_commands", True) and self.router.match(plain):
+                    rest, why = plain, "clear command"   # "open YouTube" works even without the name
+                elif attentive and looks_like_command(plain):
+                    rest, why = plain, "sounds like a command, we just talked"
             if text:
-                log.info("idle heard: %r%s", text, "" if rest is not None else " (no 'Owen' - ignored)")
+                log.info("idle heard: %r -> %s", text,
+                         f"accepted ({why})" if rest is not None else "ignored (no 'Owen', not a command)")
             if rest is not None:
                 return rest
         return None
@@ -440,6 +453,7 @@ class Owen:
                     break
                 try:
                     await self.conversation(first)
+                    self.last_talk_end = time.monotonic()
                 except Exception:  # noqa: BLE001
                     log.exception("conversation failed")
                     self.bus.set(State.ERROR)

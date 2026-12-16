@@ -33,7 +33,7 @@ def scroll(direction: str = "down", amount: str | int = "") -> str:
         clicks = max(1, min(50, int(amount)))
     else:
         clicks = AMOUNTS.get(str(amount).lower().strip(), 5)
-    _input.wheel(clicks if d == "up" else -clicks)
+    _input.smooth_wheel(clicks if d == "up" else -clicks)
     return f"Scrolled {d}."
 
 

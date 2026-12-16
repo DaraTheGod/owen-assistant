@@ -115,6 +115,10 @@ class FakeInput:
     def wheel(self, n: int) -> None:
         self.calls.append(("wheel", n))
 
+    def smooth_wheel(self, n: int, seconds=None) -> bool:
+        self.calls.append(("wheel", n))
+        return True
+
     def tap(self, key: str, times: int = 1) -> None:
         self.calls.append(("tap", key))
 
@@ -141,6 +145,16 @@ def test_scroll(fake_input: FakeInput) -> None:
     assert screen.scroll("down", "a lot").startswith("Scrolled")
     assert screen.scroll("up", 3).startswith("Scrolled")
     assert fake_input.calls == [("wheel", -15), ("wheel", 3)]
+
+
+def test_smooth_steps_are_small_and_exact() -> None:
+    from owen.skills import _input as real_input
+    for n in (1, 5, -15):
+        steps = real_input.smooth_steps(n)
+        assert sum(steps) == n * 120
+        assert len(steps) >= 4
+        assert all(abs(d) < 120 for d in steps)
+        assert all((d > 0) == (n > 0) for d in steps)
     assert screen.scroll("sideways") == "I can scroll up or down."
 
 

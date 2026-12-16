@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import math
 import time
 from ctypes import wintypes
 
@@ -222,6 +223,35 @@ def hotkey(*keys: str | int) -> bool:
 def wheel(clicks: int) -> bool:
     """Scroll the window under the mouse. Positive = up, negative = down."""
     return _send(_mouse(MOUSEEVENTF_WHEEL, int(clicks) * WHEEL_DELTA))
+
+
+def smooth_steps(clicks: int, step: int = 24) -> list[int]:
+    """Split `clicks` notches into small wheel deltas with an ease-in-out curve: slow, fast, slow.
+    The parts add up to exactly clicks * WHEEL_DELTA."""
+    total = int(clicks) * WHEEL_DELTA
+    n = max(4, abs(total) // step)
+    weights = [math.sin(math.pi * (i + 0.5) / n) for i in range(n)]
+    s = sum(weights)
+    out, done = [], 0
+    for i, w in enumerate(weights):
+        target = round(total * sum(weights[: i + 1]) / s)
+        out.append(target - done)
+        done = target
+    return [d for d in out if d]
+
+
+def smooth_wheel(clicks: int, seconds: float | None = None) -> bool:
+    """Scroll like a trackpad: many small steps over a short time instead of one jump."""
+    steps = smooth_steps(clicks)
+    if not steps:
+        return True
+    secs = seconds if seconds is not None else min(1.2, 0.25 + 0.05 * abs(clicks))
+    pause = secs / len(steps)
+    ok = True
+    for d in steps:
+        ok = _send(_mouse(MOUSEEVENTF_WHEEL, d)) and ok
+        time.sleep(pause)
+    return ok
 
 
 def click_at(x: int, y: int, double: bool = False) -> bool:

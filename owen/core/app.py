@@ -1,0 +1,292 @@
+"""The assistant itself: wires LLM, memory, tools and voice together. Runs on one asyncio loop."""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import logging
+import threading
+
+from typing import Callable
+
+from owen.core.config import DATA, ROOT
+from owen.core.events import EventBus
+from owen.core.safety import is_yes
+from owen.core.state import State, StateBus
+from owen.core.tasks import TaskScheduler
+from owen.llm.agent import Agent
+from owen.llm.client import LLMClient
+from owen.llm.router import Router
+from owen.memory.store import MemoryStore
+from owen.skills.base import ToolRegistry
+
+log = logging.getLogger("owen.app")
+
+
+def greeting(title: str = "") -> str:
+    h = dt.datetime.now().hour
+    part = "morning" if h < 12 else "afternoon" if h < 18 else "evening"
+    who = f", {title}" if title else ""
+    return f"Good {part}{who}. Owen here."
+
+
+class Owen:
+    def __init__(self, cfg: dict, bus: StateBus | None = None) -> None:
+        self.cfg = cfg
+        self.bus = bus or StateBus()
+        self.llm = LLMClient(cfg["llm"], DATA / "usage.jsonl")
+        self.llm.on_budget_warning = self.bus.notify
+        self.memory = MemoryStore(DATA / "owen.memory.db")
+        self.tools = ToolRegistry()
+        self.events = EventBus()
+        self.tasks = TaskScheduler(self.events)
+        self.tools.discover(context={"llm": self.llm, "memory": self.memory, "cfg": cfg,
+                                     "events": self.events, "tasks": self.tasks})
+        self.router = Router(available=lambda n: self.tools.get(n) is not None,
+                             enabled=cfg.get("skills", {}).get("router_fast_path", True))
+        self.on_open_settings: Callable[[], None] | None = None   # set by the GUI (thread-safe signal)
+        self.events.subscribe("reminder", self._on_reminder)
+        self.events.subscribe("open_settings", self._on_open_settings)
+        self._speech = asyncio.Lock()
+        self.voice_mode = False
+        self.agent = Agent(self.llm, self.tools, self.memory, cfg, confirm=self.confirm, notify=self.notify)
+        self.stopping = threading.Event()
+        self.mic_muted = threading.Event()   # user toggle from the tray
+        self.ptt = threading.Event()         # push-to-talk pressed
+        self.hotkey = None
+        self.mic = self.wake = self.stt = self.tts = None
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    # ---------- shared ----------
+    @property
+    def vcfg(self) -> dict:
+        return self.cfg.get("voice", {})
+
+    @property
+    def title(self) -> str:
+        return self.cfg.get("assistant", {}).get("user_title") or ""
+
+    def stop(self) -> None:
+        """Thread-safe: ask everything to wind down."""
+        self.stopping.set()
+        if self.tts:
+            self.tts.stop_event.set()
+        if self.loop and self.loop.is_running():
+            self.loop.call_soon_threadsafe(lambda: None)
+
+    async def handle(self, text: str) -> str:
+        """Simple commands go straight to a tool (no LLM call); everything else goes to the agent."""
+        m = self.router.match(text)
+        if m:
+            log.info("fast path: %s %s", m.tool, m.args)
+            return await self.agent.direct(text, m.tool, m.args)
+        return await self.agent.respond(text)
+
+    async def _on_reminder(self, label: str = "", timer_id: int = 0) -> None:
+        who = f", {self.title}" if self.title else ""
+        text = f"Reminder{who}: {label}." if label else f"Your timer is done{who}."
+        self.bus.notify(text)
+        if self.voice_mode and self.tts:
+            before = self.bus.state
+            await self.say(text)
+            self.bus.set(before if before != State.SPEAKING else State.IDLE)
+        else:
+            print(f"\nowen> {text}")
+
+    def _on_open_settings(self) -> None:
+        if self.on_open_settings:
+            self.on_open_settings()
+        else:
+            print("owen> The Control Center needs the GUI: run `python main.py` without --text.")
+
+    async def notify(self, text: str) -> None:
+        """🟡 tools: say what we're about to do."""
+        if self.voice_mode:
+            await self.say(text, State.SPEAKING)
+            self.bus.set(State.THINKING)
+        else:
+            print(f"owen> {text}")
+
+    async def confirm(self, summary: str) -> bool:
+        """🔴 tools: read the exact action aloud, go amber, wait for a spoken yes (2 tries, default no)."""
+        if not self.voice_mode:
+            ans = await asyncio.to_thread(input, f"owen> {summary} Shall I go ahead? [yes/no] ")
+            return is_yes(ans)
+        self.bus.set(State.CONFIRMING)
+        prompt = f"{summary} Shall I go ahead?"
+        try:
+            for attempt in range(2):
+                await self.say(prompt, State.CONFIRMING)
+                text = await self.listen(start_timeout=5.0, state=State.CONFIRMING)
+                if text:
+                    return is_yes(text)          # any clear answer that isn't yes counts as no
+                prompt = "Sorry, was that a yes or a no?"
+            await self.say("No answer, so I'll leave it.", State.CONFIRMING)
+            return False
+        finally:
+            self.bus.set(State.THINKING)
+
+    # ---------- text mode ----------
+    async def run_text(self) -> None:
+        self.loop = asyncio.get_running_loop()
+        print(f"owen> {greeting(self.title)}  (type 'quit' to exit)")
+        while not self.stopping.is_set():
+            try:
+                text = (await asyncio.to_thread(input, "you> ")).strip()
+            except (EOFError, KeyboardInterrupt):
+                break
+            if text.lower() in {"quit", "exit", "bye"}:
+                break
+            if text:
+                print(f"owen> {await self.handle(text)}")
+
+    # ---------- voice mode ----------
+    async def say(self, text: str, state: State = State.SPEAKING) -> None:
+        if not text or self.stopping.is_set():
+            return
+        async with self._speech:             # reminders and replies never talk over each other
+            self.bus.set(state)
+            self.tts.stop_event.clear()
+            self.mic.muted.set()             # don't hear ourselves
+            try:
+                await self.tts.speak(text)
+            finally:
+                await asyncio.sleep(0.15)
+                self.mic.clear()
+                self.mic.muted.clear()
+                self.bus.level(0.0)
+
+    async def listen(self, start_timeout: float, state: State = State.LISTENING) -> str:
+        """Record one utterance and transcribe it. Returns '' if nothing usable was said."""
+        v = self.vcfg
+        self.bus.set(state)
+        audio = await asyncio.to_thread(
+            self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 20),
+            start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.015))
+        self.bus.level(0.0)
+        if audio is None:
+            return ""
+        if state == State.LISTENING:
+            self.bus.set(State.THINKING)
+        return await asyncio.to_thread(self.stt.transcribe, audio)
+
+    def _record(self, **kw):  # noqa: ANN202 - returns ndarray | None
+        from owen.voice.stt import record_utterance
+        return record_utterance(self.mic, on_level=self.bus.level, **kw)
+
+    def _wait_for_wake(self) -> bool:
+        """Blocking: feed mic frames to the wake-word model until it fires or we stop."""
+        while not self.stopping.is_set():
+            if self.ptt.is_set():
+                self.ptt.clear()
+                return True
+            frame = self.mic.read(timeout=0.2)
+            if frame is None or self.mic_muted.is_set() or self.wake is None:
+                continue
+            if self.wake.detect(frame):
+                return True
+        return False
+
+    def push_to_talk(self) -> None:
+        """Hotkey pressed (any thread): start a conversation as if the wake word was heard."""
+        if self.bus.state in (State.IDLE, State.ERROR) and not self.mic_muted.is_set():
+            self.ptt.set()
+
+    def start_hotkey(self, combo: str | None = None) -> bool:
+        """(Re)register the push-to-talk hotkey. Safe to call again when the setting changes."""
+        from owen.core.hotkey import GlobalHotkey
+        if self.hotkey:
+            self.hotkey.stop()
+            self.hotkey = None
+        combo = combo if combo is not None else self.vcfg.get("ptt_hotkey", "ctrl+alt+o")
+        if not combo:
+            return False
+        try:
+            self.hotkey = GlobalHotkey(combo, self.push_to_talk)
+        except ValueError as e:
+            self.bus.notify(f"Bad push-to-talk hotkey: {e}")
+            return False
+        return self.hotkey.start()
+
+    def load_wake(self) -> None:
+        """Load (or reload) the custom wake word model. Missing model -> push-to-talk only."""
+        from owen.voice.wakeword import WakeWord, resolve_model
+        v = self.vcfg
+        path = resolve_model(v.get("wake_model", "models/hey_owen.onnx"), ROOT)
+        if path is None:
+            self.wake = None
+            log.warning("wake model %s not found - use push-to-talk (%s). See docs/wake-word.md",
+                        v.get("wake_model"), v.get("ptt_hotkey", "ctrl+alt+o"))
+            return
+        self.wake = WakeWord(path, v.get("wake_threshold", 0.5))
+
+    async def _load_voice(self) -> None:
+        from owen.voice.audio import Mic
+        from owen.voice.stt import STT
+        from owen.voice.tts import TTS
+        v = self.vcfg
+        self.tts = TTS(v.get("tts_voice", "en-GB-RyanNeural"), v.get("tts_rate", "+0%"),
+                       v.get("output_device"), on_level=self.bus.level)
+        await asyncio.to_thread(self.load_wake)
+        self.stt = await asyncio.to_thread(STT, v.get("stt_model", "small.en"), v.get("stt_device", "auto"))
+        self.mic = Mic(v.get("input_device"))
+        self.mic.start()
+
+    async def conversation(self) -> None:
+        """One wake: listen, answer, then keep listening for follow-ups without the wake word."""
+        from owen.voice.audio import beep
+        v = self.vcfg
+        await asyncio.to_thread(beep, "wake", v.get("output_device"))
+        self.mic.clear()
+        timeout = v.get("start_timeout_seconds", 5)
+        while not self.stopping.is_set():
+            text = await self.listen(start_timeout=timeout)
+            if not text:
+                break
+            log.info("heard: %s", text)
+            reply = await self.handle(text)
+            await self.say(reply)
+            timeout = v.get("follow_up_seconds", 6)
+            if timeout <= 0:
+                break
+
+    async def run_voice(self) -> None:
+        from owen.voice.audio import beep
+        self.loop = asyncio.get_running_loop()
+        self.voice_mode = True
+        self.bus.set(State.THINKING)
+        try:
+            await self._load_voice()
+        except Exception as e:  # noqa: BLE001
+            log.exception("voice start-up failed")
+            self.bus.set(State.ERROR)
+            self.bus.notify(f"Voice failed to start: {e}")
+            return
+        self.bus.set(State.IDLE)
+        if self.cfg.get("assistant", {}).get("greet_on_start", True):
+            await self.say(greeting(self.title))
+            self.bus.set(State.IDLE)
+        self.start_hotkey()
+        if self.wake is None:
+            self.bus.notify(f"No wake word model yet - press {self.vcfg.get('ptt_hotkey', 'ctrl+alt+o')} to talk.")
+        log.info("listening for wake word / push-to-talk")
+        try:
+            while not self.stopping.is_set():
+                if not await asyncio.to_thread(self._wait_for_wake):
+                    break
+                try:
+                    await self.conversation()
+                except Exception:  # noqa: BLE001
+                    log.exception("conversation failed")
+                    self.bus.set(State.ERROR)
+                    await asyncio.to_thread(beep, "error", self.vcfg.get("output_device"))
+                    await asyncio.sleep(1.5)
+                self.bus.set(State.IDLE)
+                if self.wake:
+                    self.wake.reset()
+                self.ptt.clear()
+                self.mic.clear()
+        finally:
+            if self.hotkey:
+                self.hotkey.stop()
+            self.mic.stop()
+            self.memory.close()

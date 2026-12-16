@@ -1,0 +1,65 @@
+# Owen settings. Secrets (API keys) go in .env, never here.
+# ${NAME} values are read from environment variables / .env.
+
+assistant:
+  name: Owen
+  user_title: ""          # how Owen addresses you, e.g. "sir" or "boss". Empty = no title.
+  greet_on_start: true    # say a short "online" line when Owen starts
+
+llm:
+  providers:
+    openrouter:
+      base_url: https://openrouter.ai/api/v1
+      api_key: ${OPENROUTER_API_KEY}
+    ollama:                       # optional local models (free, offline); needs no key
+      base_url: http://localhost:11434/v1
+  # A model is "provider:model". Without a provider prefix it means OpenRouter.
+  routes:
+    fast: qwen/qwen4-35b-a3b      # everyday chat + tools (very cheap)
+    smart: qwen/qwen4-max         # hard questions (used from Phase 2 via escalate)
+    vision: qwen/qwen4-35b-a3b    # screenshots (Phase 5)
+  fallback:                       # tried in order if the route's model fails
+    - deepseek/deepseek-v4.1-flash
+    - z-ai/glm-5.3-flash
+    # - ollama:llama3.2           # uncomment if you run Ollama locally
+  timeout_seconds: 30
+  max_tokens: 400
+  temperature: 0.6
+  monthly_budget_usd: 5
+  budget_warn_at: 0.8
+  # USD per 1M tokens [input, output]. Only used when the provider doesn't report the cost itself.
+  prices:
+    qwen/qwen4-35b-a3b: [0.024, 0.144]
+    qwen/qwen4-max: [1.425, 4.275]
+    deepseek/deepseek-v4.1-flash: [0.05, 0.48]
+    z-ai/glm-5.3-flash: [0.074, 0.24]
+
+agent:
+  max_tool_steps: 12
+  history_turns: 20       # short-term memory: last N messages sent with each turn
+  history_hours: 6        # ...but only from the last few hours
+
+voice:
+  wake_model: models/hey_owen.onnx   # custom "Hey Owen" model, see docs/wake-word.md
+  ptt_hotkey: ctrl+alt+o             # push-to-talk; works with or without the wake model
+  wake_threshold: 0.5
+  input_device: null      # null = Windows default microphone (or a device name/number)
+  output_device: null     # null = Windows default speakers
+  stt_model: small.en
+  stt_device: auto        # auto = try NVIDIA GPU, fall back to CPU
+  silence_seconds: 1.0    # stop recording after this much quiet
+  max_record_seconds: 20
+  start_timeout_seconds: 5
+  follow_up_seconds: 6    # after replying, keep listening this long without the wake word
+  min_speech_rms: 0.015   # raise if background noise triggers recording
+  tts_voice: en-GB-RyanNeural
+  tts_rate: "+5%"
+
+skills:
+  weather_city: ""        # default city for weather; empty = guess from your IP address
+  units: metric           # metric (°C, km/h) or imperial (°F, mph)
+  router_fast_path: true  # simple commands (volume, open app, timers...) skip the AI entirely
+
+ui:
+  overlay: true
+  fps: 45            # glow animation frame rate (higher = smoother, more CPU)

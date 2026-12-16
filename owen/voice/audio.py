@@ -1,0 +1,98 @@
+"""Low-level audio: mic frames, playback with level metering, beeps."""
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+from typing import Callable
+
+import numpy as np
+import sounddevice as sd
+
+log = logging.getLogger(__name__)
+
+RATE = 16000
+FRAME = 1280  # 80 ms at 16 kHz (what openwakeword expects)
+
+
+def rms(x: np.ndarray) -> float:
+    if x.size == 0:
+        return 0.0
+    f = x.astype(np.float32)
+    if x.dtype == np.int16:
+        f /= 32768.0
+    return float(np.sqrt(np.mean(f * f)))
+
+
+class Mic:
+    """Always-open 16 kHz mono int16 input stream; frames go into a queue. Can be muted."""
+
+    def __init__(self, device: int | str | None = None) -> None:
+        self.q: queue.Queue[np.ndarray] = queue.Queue(maxsize=200)
+        self.muted = threading.Event()
+        self._stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16",
+                                      blocksize=FRAME, device=device, callback=self._cb)
+
+    def _cb(self, indata, frames, time_info, status) -> None:  # noqa: ANN001 - sounddevice signature
+        if self.muted.is_set():
+            return
+        try:
+            self.q.put_nowait(indata[:, 0].copy())
+        except queue.Full:
+            pass
+
+    def start(self) -> None:
+        self._stream.start()
+
+    def stop(self) -> None:
+        self._stream.stop()
+        self._stream.close()
+
+    def clear(self) -> None:
+        while not self.q.empty():
+            try:
+                self.q.get_nowait()
+            except queue.Empty:
+                break
+
+    def read(self, timeout: float = 0.5) -> np.ndarray | None:
+        try:
+            return self.q.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+
+def play(samples: np.ndarray, rate: int, device: int | str | None = None,
+         on_level: Callable[[float], None] | None = None, stop: threading.Event | None = None) -> None:
+    """Blocking playback of float32 mono samples, reporting RMS level every ~30 ms."""
+    samples = samples.astype(np.float32).reshape(-1)
+    block = max(256, rate // 33)
+    pos = 0
+    with sd.OutputStream(samplerate=rate, channels=1, dtype="float32", device=device, blocksize=block) as out:
+        while pos < len(samples):
+            if stop is not None and stop.is_set():
+                break
+            chunk = samples[pos:pos + block]
+            out.write(chunk.reshape(-1, 1))
+            if on_level:
+                on_level(min(1.0, rms(chunk) * 4))
+            pos += block
+    if on_level:
+        on_level(0.0)
+
+
+def tone(freqs: tuple[float, ...] = (880.0, 1320.0), dur: float = 0.09, rate: int = 24000, vol: float = 0.25) -> np.ndarray:
+    parts = []
+    for f in freqs:
+        t = np.arange(int(rate * dur)) / rate
+        env = np.minimum(1, np.minimum(t, dur - t) * 60)  # 16 ms fade in/out
+        parts.append(vol * env * np.sin(2 * np.pi * f * t))
+    return np.concatenate(parts).astype(np.float32)
+
+
+def beep(kind: str = "wake", device: int | str | None = None) -> None:
+    freqs = {"wake": (880.0, 1320.0), "done": (1320.0, 880.0), "error": (330.0, 220.0)}.get(kind, (880.0,))
+    try:
+        play(tone(freqs), 24000, device)
+    except Exception:  # noqa: BLE001 - a beep must never crash the loop
+        log.exception("beep failed")

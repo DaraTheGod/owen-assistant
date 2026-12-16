@@ -104,6 +104,10 @@ def visible_elements() -> list[tuple[str, object]]:
     hwnd = _input.target_window()
     _last_hwnd = int(hwnd or 0)
     root = auto.ElementFromHandle(hwnd)
+    try:
+        return _fast_elements(auto, root)
+    except Exception as e:  # noqa: BLE001 - old providers may not support caching
+        log.debug("cached UIA read failed, using slow path: %s", e)
     found = root.FindAll(TREE_SCOPE_DESCENDANTS, auto.CreateTrueCondition())
     out: list[tuple[str, object]] = []
     for i in range(min(found.Length, MAX_ELEMENTS)):
@@ -116,6 +120,39 @@ def visible_elements() -> list[tuple[str, object]]:
             continue
         out.append((name, el))
     return out
+
+
+CACHED_PROPS = (30005, 30022, 30001, 30003, 30004)  # Name, IsOffscreen, BoundingRect, ControlType, LocalizedControlType
+
+
+def _fast_elements(auto, root) -> list[tuple[str, object]]:
+    """One cross-process call: the app filters (named + on screen) and sends the properties
+    we need in bulk, instead of us asking each element one by one. ~10x faster on big windows."""
+    req = auto.CreateCacheRequest()
+    for pid in CACHED_PROPS:
+        req.AddProperty(pid)
+    cond = auto.CreateAndCondition(
+        auto.CreatePropertyCondition(30022, False),                         # not offscreen
+        auto.CreateNotCondition(auto.CreatePropertyCondition(30005, "")))  # has a name
+    found = root.FindAllBuildCache(TREE_SCOPE_DESCENDANTS, cond, req)
+    out: list[tuple[str, object]] = []
+    for i in range(min(found.Length, MAX_ELEMENTS)):
+        el = found.GetElement(i)
+        try:
+            name = (el.CachedName or "").strip()
+        except Exception:  # noqa: BLE001
+            continue
+        if name:
+            out.append((name, el))
+    return out
+
+
+def prop(el, name: str):
+    """A property from the bulk cache if we have it, else asked live."""
+    try:
+        return getattr(el, "Cached" + name)
+    except Exception:  # noqa: BLE001 - not cached (slow path / fakes)
+        return getattr(el, "Current" + name)
 
 
 def pick_element(target: str, names: list[str]) -> int | None:
@@ -133,7 +170,7 @@ def pick_element(target: str, names: list[str]) -> int | None:
 def centre(el) -> tuple[int, int] | None:
     """Centre of an element on screen, or None if it has no real size."""
     try:
-        r = el.CurrentBoundingRectangle
+        r = el.CurrentBoundingRectangle   # live: the page may have scrolled since
     except Exception:  # noqa: BLE001
         return None
     if r.right - r.left < 2 or r.bottom - r.top < 2:
@@ -152,7 +189,7 @@ def _pattern(el, pid: int, iface_name: str):
 
 def _control_type(el) -> int:
     try:
-        return int(el.CurrentControlType)
+        return int(prop(el, "ControlType"))
     except Exception:  # noqa: BLE001
         return 0
 

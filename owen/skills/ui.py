@@ -32,7 +32,7 @@ _last: list[tuple[str, object]] = []          # the last snapshot, so "click 7" 
 # ---------------------------------------------------------------- UIA: snapshot / click / type
 def _ctype(el: object) -> str:
     try:
-        return str(el.CurrentLocalizedControlType or "").strip()
+        return str(screen.prop(el, "LocalizedControlType") or "").strip()
     except Exception:
         return ""
 

@@ -53,5 +53,10 @@ def setup_logging(level: int = logging.INFO) -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         handlers=handlers,
     )
+    # A native crash (CUDA, audio driver, Qt) kills Python with no traceback - write one to the log.
+    import faulthandler
+    global _crash_file
+    _crash_file = open(DATA / "crash.log", "a", encoding="utf-8")  # noqa: SIM115 - must stay open
+    faulthandler.enable(_crash_file)
     for noisy in ("httpx", "httpcore", "openai", "faster_whisper"):
         logging.getLogger(noisy).setLevel(logging.WARNING)

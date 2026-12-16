@@ -24,12 +24,62 @@ def rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(f * f)))
 
 
+# Inputs that are not a real microphone (ASUS "System Virtual Line" carries system audio, not your voice).
+_NOT_MIC = ("virtual line", "stereo mix", "sound mapper", "primary sound capture", "what u hear", "loopback")
+_MIC_WORDS = ("microphone", "mic", "headset", "array")
+
+
+def pick_input(devices: list[dict], default_index: int | None, wanted: int | str | None = None) -> int | None:
+    """Choose the input device index. `wanted` may be an index or part of a device name.
+    With nothing wanted: keep the Windows default unless it is a virtual/loopback line,
+    otherwise take the first device whose name looks like a real microphone."""
+    inputs = [(i, d) for i, d in enumerate(devices) if d.get("max_input_channels", 0) > 0]
+    if isinstance(wanted, int):
+        return wanted
+    if isinstance(wanted, str) and wanted.strip():
+        w = wanted.strip().lower()
+        for i, d in inputs:
+            if w in d["name"].lower():
+                return i
+        log.warning("no input device matching %r - choosing automatically", wanted)
+
+    def ok(name: str) -> bool:
+        n = name.lower()
+        return not any(b in n for b in _NOT_MIC)
+
+    if default_index is not None and 0 <= default_index < len(devices):
+        d = devices[default_index]
+        if d.get("max_input_channels", 0) > 0 and ok(d["name"]):
+            return default_index
+    for i, d in inputs:  # devices are listed MME first, which opens most reliably at 16 kHz
+        n = d["name"].lower()
+        if ok(n) and any(m in n for m in _MIC_WORDS) and "noise-cancelling" not in n:
+            return i
+    for i, d in inputs:
+        if ok(d["name"]):
+            return i
+    return default_index
+
+
+def choose_input(wanted: int | str | None = None) -> int | None:
+    try:
+        default = sd.default.device[0]
+        idx = pick_input(list(sd.query_devices()), default if default is not None and default >= 0 else None, wanted)
+    except Exception:  # noqa: BLE001 - fall back to PortAudio's default
+        log.exception("could not list audio devices")
+        return None if wanted is None else wanted  # type: ignore[return-value]
+    if idx is not None:
+        log.info("microphone: [%d] %s", idx, sd.query_devices(idx)["name"])
+    return idx
+
+
 class Mic:
     """Always-open 16 kHz mono int16 input stream; frames go into a queue. Can be muted."""
 
     def __init__(self, device: int | str | None = None) -> None:
         self.q: queue.Queue[np.ndarray] = queue.Queue(maxsize=200)
         self.muted = threading.Event()
+        device = choose_input(device)
         self._stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16",
                                       blocksize=FRAME, device=device, callback=self._cb)
 

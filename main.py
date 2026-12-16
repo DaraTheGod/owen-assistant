@@ -98,18 +98,31 @@ def run_gui(cfg: dict) -> int:
     bridge.notified.connect(tray.show_message)
     tray.show()
 
-    worker = threading.Thread(target=lambda: asyncio.run(owen.run_voice()), name="owen-loop", daemon=True)
+    def voice_loop() -> None:
+        try:
+            asyncio.run(owen.run_voice())
+            log.info("voice loop ended (stopping=%s)", owen.stopping.is_set())
+        except BaseException:
+            log.exception("voice loop crashed")
+            raise
+
+    worker = threading.Thread(target=voice_loop, name="owen-loop", daemon=True)
     worker.start()
     app.aboutToQuit.connect(owen.stop)
     # Ctrl+C in the terminal: Qt blocks Python's signal handling unless the interpreter gets a turn.
     import signal
 
     from PySide6.QtCore import QTimer
-    signal.signal(signal.SIGINT, lambda *_: on_quit())
+    def on_sigint(*_: object) -> None:
+        log.info("Ctrl+C - quitting")
+        on_quit()
+
+    signal.signal(signal.SIGINT, on_sigint)
     tick = QTimer()
     tick.timeout.connect(lambda: None)
     tick.start(250)
     code = app.exec()
+    log.info("Owen closing (Qt exit code %s)", code)
     worker.join(timeout=3)
     return code
 

@@ -64,6 +64,19 @@ class LLMClient:
             )
         return self._clients[provider]
 
+    async def embed(self, texts: list[str]) -> list[list[float]] | None:
+        """Embedding vectors for memory search, or None (no embed_model / any error -> keyword search)."""
+        spec = self.cfg.get("embed_model")
+        if not spec or not texts:
+            return None
+        try:
+            provider, model = self._split(spec)
+            resp = await self._client(provider).embeddings.create(model=model, input=texts)
+            return [list(d.embedding) for d in resp.data]
+        except Exception as e:  # noqa: BLE001 - memory must never break a turn
+            log.info("embedding unavailable (%s); using keyword search", type(e).__name__)
+            return None
+
     def chain(self, route: str) -> list[str]:
         first = self.cfg["routes"].get(route) or self.cfg["routes"]["fast"]
         return [first] + [m for m in self.cfg.get("fallback", []) if m != first]

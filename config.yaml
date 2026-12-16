@@ -14,6 +14,7 @@ llm:
     ollama:                       # optional local models (free, offline); needs no key
       base_url: http://localhost:11434/v1
   # A model is "provider:model". Without a provider prefix it means OpenRouter.
+  embed_model: openai/text-embedding-3-small   # for memory search; delete to use keyword search only
   routes:
     fast: qwen/qwen4-35b-a3b      # everyday chat + tools (very cheap)
     smart: qwen/qwen4-max         # hard questions (used from Phase 2 via escalate)
@@ -38,6 +39,12 @@ agent:
   max_tool_steps: 12
   history_turns: 20       # short-term memory: last N messages sent with each turn
   history_hours: 6        # ...but only from the last few hours
+
+memory:
+  recall_k: 4             # saved facts added to each request when they match what you said
+  recall_episodes: 2      # past-conversation summaries added the same way
+  min_score: 0.3          # how close a match must be (0-1)
+  episode_every: 40       # summarise the conversation every N messages (and when the day changes)
 
 voice:
   wake_model: models/hey_owen.onnx   # custom "Hey Owen" model, see docs/wake-word.md

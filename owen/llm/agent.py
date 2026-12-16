@@ -112,6 +112,10 @@ class Agent:
             results = await asyncio.gather(*(self._run_tool(c) for c in calls))
             for c, out in zip(calls, results):
                 messages.append({"role": "tool", "tool_call_id": _attr(c, "id"), "content": out})
+        return self._out_of_steps(messages)
+
+    def _out_of_steps(self, messages: list[dict]) -> str:
+        """What to say when the step cap is hit. Sub-agents override this."""
         return "That took more steps than I allow myself. I've stopped here."
 
     async def direct(self, user_text: str, name: str, args: dict) -> str:

@@ -133,7 +133,8 @@ class Owen:
         self.tasks = TaskScheduler(self.events)
         self.jobs = TaskManager(self.events)
         self.tools.discover(context={"llm": self.llm, "memory": self.memory, "cfg": cfg,
-                                     "events": self.events, "tasks": self.tasks, "jobs": self.jobs})
+                                     "events": self.events, "tasks": self.tasks, "jobs": self.jobs,
+                                     "tools": self.tools, "confirm": self.confirm, "notify": self.notify})
         self.last_talk_end = float("-inf")   # when the last conversation ended (attentive window)
         self.router = Router(available=lambda n: self.tools.get(n) is not None,
                              enabled=cfg.get("skills", {}).get("router_fast_path", True))

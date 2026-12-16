@@ -61,9 +61,116 @@ class INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
 
-def _send(*events: INPUT) -> None:
+def make_dpi_aware() -> None:
+    """Make screen coordinates real pixels (UIA rects and SetCursorPos must agree on a scaled display)."""
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)   # per-monitor; fails harmlessly if already set
+    except Exception:  # noqa: BLE001
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+try:
+    make_dpi_aware()
+except Exception:  # noqa: BLE001  (non-Windows test runs)
+    pass
+
+
+def _send(*events: INPUT) -> bool:
+    """True if Windows accepted every event (False = blocked, e.g. the window runs as admin)."""
     arr = (INPUT * len(events))(*events)
-    ctypes.windll.user32.SendInput(len(events), arr, ctypes.sizeof(INPUT))
+    sent = ctypes.windll.user32.SendInput(len(events), arr, ctypes.sizeof(INPUT))
+    return sent == len(events)
+
+
+# ---------------------------------------------------------------- windows
+CONSOLE_CLASSES = {"ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow"}
+GW_HWNDNEXT = 2
+SW_RESTORE = 9
+
+
+def window_class(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetClassNameW(hwnd, buf, 256)
+    return buf.value
+
+
+def window_title(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(512)
+    ctypes.windll.user32.GetWindowTextW(hwnd, buf, 512)
+    return buf.value
+
+
+def is_own_window(hwnd: int) -> bool:
+    import os
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value == os.getpid()
+
+
+def is_console(hwnd: int) -> bool:
+    return window_class(hwnd) in CONSOLE_CLASSES
+
+
+def _usable(hwnd: int) -> bool:
+    u = ctypes.windll.user32
+    return bool(hwnd) and bool(u.IsWindowVisible(hwnd)) and bool(window_title(hwnd)) \
+        and not is_own_window(hwnd) and not is_console(hwnd)
+
+
+def target_window() -> int:
+    """The app the user means: the foreground window, unless that is Owen itself or the terminal
+    Owen runs in - then the next real window below it."""
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = wintypes.HWND
+    u.GetWindow.restype = wintypes.HWND
+    u.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    fg = foreground()
+    if _usable(fg):
+        return fg
+    h = fg or u.GetTopWindow(None)
+    for _ in range(500):
+        h = u.GetWindow(h, GW_HWNDNEXT)
+        if not h:
+            break
+        if _usable(h) and not u.IsIconic(h):
+            return h
+    return fg
+
+
+def foreground() -> int:
+    u = ctypes.windll.user32
+    u.GetForegroundWindow.restype = wintypes.HWND
+    return int(u.GetForegroundWindow() or 0)
+
+
+def focus_window(hwnd: int) -> bool:
+    """Bring hwnd to the front so clicks and typing land in it."""
+    u = ctypes.windll.user32
+    if not hwnd:
+        return False
+    hwnd = int(hwnd)
+    if foreground() == hwnd:
+        return True
+    if u.IsIconic(hwnd):
+        u.ShowWindow(hwnd, SW_RESTORE)
+    tap("alt")   # Windows only lets the process that got the last input steal focus
+    u.SetForegroundWindow(hwnd)
+    time.sleep(0.15)
+    if foreground() == hwnd:
+        return True
+    me = ctypes.windll.kernel32.GetCurrentThreadId()
+    fg_thread = u.GetWindowThreadProcessId(foreground(), None)
+    u.AttachThreadInput(me, fg_thread, True)
+    try:
+        u.BringWindowToTop(hwnd)
+        u.SetForegroundWindow(hwnd)
+    finally:
+        u.AttachThreadInput(me, fg_thread, False)
+    time.sleep(0.15)
+    return foreground() == hwnd
 
 
 def _key(vk: int = 0, scan: int = 0, flags: int = 0) -> INPUT:
@@ -83,36 +190,49 @@ def _vk(name_or_vk: str | int) -> int:
     return vk
 
 
-def tap(name_or_vk: str | int, times: int = 1) -> None:
+def tap(name_or_vk: str | int, times: int = 1) -> bool:
     vk = _vk(name_or_vk)
+    ok = True
     for _ in range(max(1, times)):
-        _send(_key(vk), _key(vk, flags=KEYEVENTF_KEYUP))
+        ok = _send(_key(vk), _key(vk, flags=KEYEVENTF_KEYUP)) and ok
+    return ok
 
 
-def type_text(text: str, delay: float = 0.01) -> None:
+def type_text(text: str, delay: float = 0.01) -> bool:
+    ok = True
     for ch in text:
-        code = ord(ch)
-        _send(_key(scan=code, flags=KEYEVENTF_UNICODE),
-              _key(scan=code, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+        if ch == "\n":
+            ok = tap("enter") and ok
+            continue
+        units = ch.encode("utf-16-le")   # emoji etc. need two UTF-16 units
+        for i in range(0, len(units), 2):
+            code = int.from_bytes(units[i:i + 2], "little")
+            ok = _send(_key(scan=code, flags=KEYEVENTF_UNICODE),
+                       _key(scan=code, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)) and ok
         time.sleep(delay)
+    return ok
 
 
-def hotkey(*keys: str | int) -> None:
+def hotkey(*keys: str | int) -> bool:
     """Press keys together, e.g. hotkey('ctrl', 'f')."""
     vks = [_vk(k) for k in keys]
-    _send(*[_key(v) for v in vks], *[_key(v, flags=KEYEVENTF_KEYUP) for v in reversed(vks)])
+    return _send(*[_key(v) for v in vks], *[_key(v, flags=KEYEVENTF_KEYUP) for v in reversed(vks)])
 
 
-def wheel(clicks: int) -> None:
+def wheel(clicks: int) -> bool:
     """Scroll the window under the mouse. Positive = up, negative = down."""
-    _send(_mouse(MOUSEEVENTF_WHEEL, int(clicks) * WHEEL_DELTA))
+    return _send(_mouse(MOUSEEVENTF_WHEEL, int(clicks) * WHEEL_DELTA))
 
 
-def click_at(x: int, y: int) -> None:
-    """Move the mouse to screen pixel (x, y) and left-click."""
+def click_at(x: int, y: int, double: bool = False) -> bool:
+    """Move the mouse to screen pixel (x, y) and left-click (twice if double)."""
     ctypes.windll.user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.05)
-    _send(_mouse(MOUSEEVENTF_LEFTDOWN), _mouse(MOUSEEVENTF_LEFTUP))
+    time.sleep(0.08)
+    ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN), _mouse(MOUSEEVENTF_LEFTUP))
+    if double:
+        time.sleep(0.05)
+        ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN), _mouse(MOUSEEVENTF_LEFTUP)) and ok
+    return ok
 
 
 def move_to(x: int, y: int) -> None:

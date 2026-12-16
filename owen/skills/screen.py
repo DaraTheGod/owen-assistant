@@ -73,8 +73,23 @@ def press_key(key: str) -> str:
 
 
 # ---------------------------------------------------------------- UI Automation
+TOGGLE_PATTERN_ID = 10015
+EXPAND_COLLAPSE_PATTERN_ID = 10005
+# Rows, tabs, links and plain text: Invoke/Select on these often "succeeds" without doing what a
+# real click does (open the chat, play the song), so they get a real mouse click.
+CLICK_TYPES = {50005, 50007, 50011, 50019, 50020, 50024, 50029}  # link, listitem, menuitem, tab, text, treeitem, dataitem
+BLOCKED = "Windows blocked the click - the app may be running as administrator."
+
+_last_hwnd: int = 0   # window the last element list came from
+
+
 def _uia():
+    import comtypes
     import comtypes.client
+    try:   # tools run on worker threads; COM must be set up per thread
+        comtypes.CoInitialize()
+    except OSError:
+        pass
     comtypes.client.GetModule("UIAutomationCore.dll")
     from comtypes.gen import UIAutomationClient as UIA
     auto = comtypes.client.CreateObject(UIA.CUIAutomation, interface=UIA.IUIAutomation)
@@ -82,12 +97,13 @@ def _uia():
 
 
 def visible_elements() -> list[tuple[str, object]]:
-    """(name, element) for named, on-screen elements of the foreground window."""
-    import ctypes
-    import comtypes
+    """(name, element) for named, on-screen elements of the window the user means
+    (the front window, skipping Owen's own windows and the terminal it runs in)."""
+    global _last_hwnd
     auto, UIA = _uia()
-    hwnd = ctypes.windll.user32.GetForegroundWindow()
-    root = auto.ElementFromHandle(comtypes.wireHWND(hwnd) if hasattr(comtypes, "wireHWND") else hwnd)
+    hwnd = _input.target_window()
+    _last_hwnd = int(hwnd or 0)
+    root = auto.ElementFromHandle(hwnd)
     found = root.FindAll(TREE_SCOPE_DESCENDANTS, auto.CreateTrueCondition())
     out: list[tuple[str, object]] = []
     for i in range(min(found.Length, MAX_ELEMENTS)):
@@ -114,19 +130,61 @@ def pick_element(target: str, names: list[str]) -> int | None:
     return None
 
 
-def _activate(el) -> None:
-    from comtypes.gen import UIAutomationClient as UIA
-    for pid, iface, method in ((INVOKE_PATTERN_ID, UIA.IUIAutomationInvokePattern, "Invoke"),
-                               (SELECTION_ITEM_PATTERN_ID, UIA.IUIAutomationSelectionItemPattern, "Select")):
-        try:
-            pat = el.GetCurrentPattern(pid)
-            if pat:
-                getattr(pat.QueryInterface(iface), method)()
-                return
-        except Exception:
+def centre(el) -> tuple[int, int] | None:
+    """Centre of an element on screen, or None if it has no real size."""
+    try:
+        r = el.CurrentBoundingRectangle
+    except Exception:  # noqa: BLE001
+        return None
+    if r.right - r.left < 2 or r.bottom - r.top < 2:
+        return None
+    return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+
+def _pattern(el, pid: int, iface_name: str):
+    try:
+        from comtypes.gen import UIAutomationClient as UIA
+        pat = el.GetCurrentPattern(pid)
+        return pat.QueryInterface(getattr(UIA, iface_name)) if pat else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _control_type(el) -> int:
+    try:
+        return int(el.CurrentControlType)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _activate(el) -> tuple[bool, str]:
+    """Click an element. Returns (worked, how-or-why-not)."""
+    _input.focus_window(_last_hwnd)
+    pos = centre(el)
+    if _control_type(el) in CLICK_TYPES and pos:
+        return (True, "clicked") if _input.click_at(*pos) else (False, BLOCKED)
+    for pid, iface, method in ((INVOKE_PATTERN_ID, "IUIAutomationInvokePattern", "Invoke"),
+                               (TOGGLE_PATTERN_ID, "IUIAutomationTogglePattern", "Toggle"),
+                               (EXPAND_COLLAPSE_PATTERN_ID, "IUIAutomationExpandCollapsePattern", "Expand")):
+        pat = _pattern(el, pid, iface)
+        if pat is None:
             continue
-    r = el.CurrentBoundingRectangle
-    _input.click_at((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+        try:
+            getattr(pat, method)()
+            return True, "invoked"
+        except Exception:  # noqa: BLE001
+            continue
+    sel = _pattern(el, SELECTION_ITEM_PATTERN_ID, "IUIAutomationSelectionItemPattern")
+    if sel is not None:
+        try:
+            sel.Select()
+        except Exception:  # noqa: BLE001
+            pass
+    if pos:
+        return (True, "clicked") if _input.click_at(*pos) else (False, BLOCKED)
+    if sel is not None:
+        return True, "selected"
+    return False, "it has no place on the screen I can click"
 
 
 def click_on_screen(name: str) -> str:
@@ -142,8 +200,9 @@ def click_on_screen(name: str) -> str:
     if idx is None:
         return f"I don't see {name} on the screen."
     label, el = elems[idx]
-    _activate(el)
-    return f"Clicked {label[:60]}."
+    ok, how = _activate(el)
+    log.info("click_on_screen %r -> %r (%s)", name, label[:60], how)
+    return f"Clicked {label[:60]}." if ok else f"I found {label[:60]} but couldn't click it: {how}"
 
 
 def read_screen(limit: int = 40) -> str:

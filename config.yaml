@@ -55,6 +55,7 @@ voice:
   start_timeout_seconds: 5
   follow_up_seconds: 8    # after replying, keep listening this long without the wake word
   min_speech_rms: 0.01    # raise if background noise triggers recording; lower if Owen never hears you
+  echo_tail_seconds: 0.45 # stay deaf this long after Owen speaks (raise if it hears itself)
   tts_voice: en-GB-RyanNeural
   tts_rate: "+5%"
 

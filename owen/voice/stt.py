@@ -24,6 +24,27 @@ def is_hallucination(text: str) -> bool:
     return t in HALLUCINATIONS or len(t) < 2
 
 
+# Answers the user gives to Owen's questions; never treat these as Owen's own echo.
+_ANSWERS = {"yes", "yeah", "yep", "no", "nope", "ok", "okay", "sure", "cancel", "stop", "do it", "send it",
+            "go ahead", "don't", "dont"}
+
+
+def _words(text: str) -> list[str]:
+    return re.sub(r"[^a-z0-9' ]", " ", text.lower()).split()
+
+
+def is_echo(heard: str, said: str) -> bool:
+    """True if what the mic heard is just Owen's own last sentence coming back from the speakers."""
+    h, s = _words(heard), _words(said)
+    if not h or not s or " ".join(h) in _ANSWERS:
+        return False
+    if len(h) <= 3:                                  # a short fragment: must appear in order in what Owen said
+        n = len(h)
+        return any(s[i:i + n] == h for i in range(len(s) - n + 1))
+    said_set = set(s)
+    return sum(w in said_set for w in h) / len(h) >= 0.75
+
+
 def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, start_timeout_s: float = 5.0,
                      min_rms: float = 0.015, on_level: Callable[[float], None] | None = None,
                      cancel: Callable[[], bool] | None = None) -> np.ndarray | None:

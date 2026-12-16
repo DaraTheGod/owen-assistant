@@ -263,7 +263,9 @@ class Owen:
             try:
                 await self.tts.speak(text)
             finally:
-                await asyncio.sleep(0.15)
+                # Speakers and room echo keep sounding briefly after playback ends; stay deaf a bit longer.
+                await asyncio.sleep(float(self.vcfg.get("echo_tail_seconds", 0.45)))
+                self.last_said, self.last_said_at = text, time.monotonic()
                 self.mic.clear()
                 self.mic.muted.clear()
                 self.bus.level(0.0)
@@ -280,7 +282,16 @@ class Owen:
             return ""
         if state == State.LISTENING:
             self.bus.set(State.THINKING)
-        return await asyncio.to_thread(self.stt.transcribe, audio)
+        return self._drop_echo(await asyncio.to_thread(self.stt.transcribe, audio))
+
+    def _drop_echo(self, text: str) -> str:
+        """Ignore speech that is only Owen's own last reply picked up by the mic."""
+        from owen.voice.stt import is_echo
+        said = getattr(self, "last_said", "")
+        if text and said and time.monotonic() - getattr(self, "last_said_at", 0.0) < 6 and is_echo(text, said):
+            log.info("ignored my own voice: %s", text)
+            return ""
+        return text
 
     def _record(self, **kw):  # noqa: ANN202 - returns ndarray | None
         from owen.voice.stt import record_utterance
@@ -376,7 +387,9 @@ class Owen:
             self._report_level()
             if audio is None:
                 continue
-            text = self.stt.transcribe(audio)
+            text = self._drop_echo(self.stt.transcribe(audio))
+            if not text:
+                continue
             rest = split_wake(text)
             why = "said 'Owen'"
             plain = strip_greeting(text)

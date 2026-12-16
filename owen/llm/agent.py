@@ -69,10 +69,14 @@ class Agent:
     def _system(self) -> dict:
         a = self.cfg.get("assistant", {})
         now = dt.datetime.now().strftime("%A %d %B %Y, %H:%M")
-        return {"role": "system", "content": PERSONA.format(
+        content = PERSONA.format(
             name=a.get("name", "Owen"), now=now,
             address=(f'Address the user as "{a["user_title"]}" only occasionally.' if a.get("user_title")
-                     else "Address the user naturally, without titles."))}
+                     else "Address the user naturally, without titles."))
+        from owen.skills.modes import tone_line
+        if tone := tone_line():
+            content += "\n" + tone
+        return {"role": "system", "content": content}
 
     def _history(self) -> list[dict]:
         ag = self.cfg.get("agent", {})

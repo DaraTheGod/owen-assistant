@@ -132,9 +132,13 @@ class Owen:
         self.events = EventBus()
         self.tasks = TaskScheduler(self.events)
         self.jobs = TaskManager(self.events)
-        self.tools.discover(context={"llm": self.llm, "memory": self.memory, "cfg": cfg,
-                                     "events": self.events, "tasks": self.tasks, "jobs": self.jobs,
-                                     "tools": self.tools, "confirm": self.confirm, "notify": self.notify})
+        self.background: list = []   # async loop factories from skills (reminder watcher, ...)
+        self._bg_started = False
+        self.skill_context = {"llm": self.llm, "memory": self.memory, "cfg": cfg,
+                              "events": self.events, "tasks": self.tasks, "jobs": self.jobs,
+                              "tools": self.tools, "confirm": self.confirm, "notify": self.notify,
+                              "background": self.background}
+        self.tools.discover(context=self.skill_context)
         self.last_talk_end = float("-inf")   # when the last conversation ended (attentive window)
         self.router = Router(available=lambda n: self.tools.get(n) is not None,
                              enabled=cfg.get("skills", {}).get("router_fast_path", True))
@@ -238,8 +242,21 @@ class Owen:
             self.bus.set(State.THINKING)
 
     # ---------- text mode ----------
+    def _start_background(self) -> None:
+        """Start skill background loops (once) on the running event loop."""
+        if self._bg_started:
+            return
+        self._bg_started = True
+        loop = asyncio.get_running_loop()
+        for factory in self.background:
+            try:
+                loop.create_task(factory())
+            except Exception as e:  # noqa: BLE001
+                log.warning("background task failed to start: %s", e)
+
     async def run_text(self) -> None:
         self.loop = asyncio.get_running_loop()
+        self._start_background()
         print(f"owen> {greeting(self.title)}  (type 'quit' to exit)")
         while not self.stopping.is_set():
             try:
@@ -453,6 +470,7 @@ class Owen:
     async def run_voice(self) -> None:
         from owen.voice.audio import beep
         self.loop = asyncio.get_running_loop()
+        self._start_background()
         self.voice_mode = True
         self.bus.set(State.THINKING)
         try:

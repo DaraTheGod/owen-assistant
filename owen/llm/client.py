@@ -178,3 +178,10 @@ async def _selftest(cfg: dict) -> str:
         timeout=60,
     )
     return f"{res.model} replied {res.message.content!r} (cost ${res.cost_usd:.6f})"
+
+
+def text_of(res: Any) -> str:
+    """Reply text from a ChatResult whose message is an object or a dict."""
+    m = getattr(res, "message", None)
+    c = m.get("content") if isinstance(m, dict) else getattr(m, "content", None)
+    return (c or "").strip()

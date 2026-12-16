@@ -70,6 +70,9 @@ skills:
   weather_city: ""        # default city for weather; empty = guess from your IP address
   units: metric           # metric (°C, km/h) or imperial (°F, mph)
   router_fast_path: true  # simple commands (volume, open app, timers...) skip the AI entirely
+  # Google Calendar: Settings > your calendar > "Secret address in iCal format". Put the link
+  # in .env as CALENDAR_ICS=... (it is private). Empty = no calendar in the briefing.
+  calendar_ics: "${CALENDAR_ICS}"
 
 coding:
   agent: claude           # coding agent CLI for "fix the bug in X": claude (Claude Code) or aider

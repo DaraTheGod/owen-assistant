@@ -119,6 +119,19 @@ def _keep_case(original: str, args: dict) -> dict:
     return args
 
 
+_ABS_WHEN = re.compile(r"\b(tomorrow|today|tonight|this (morning|afternoon|evening)|next \w+|on \w+day|"
+                       r"(mon|tues|wednes|thurs|fri|satur|sun)day|at \d)", re.I)
+
+
+def _remind(m: re.Match) -> Match | None:
+    """'remind me tomorrow at 8 to call mom' -> a saved reminder that survives restarts."""
+    from owen.skills.todo import split_reminder
+    what, when = split_reminder(m.group(0))
+    if not what or not when or not _ABS_WHEN.search(when):
+        return None
+    return Match("remind_me", {"text": what, "when": when})
+
+
 def _timer(m: re.Match) -> Match:
     g = m.groupdict()
     label = (g.get("label") or "").strip()
@@ -179,6 +192,9 @@ RULES: list[Rule] = [
     # timers / reminders
     (_r(r"remind me (in|after) (?P<n>" + NUM[1:-1] + r") (?P<unit>" + UNIT[1:-1] + r")( to| that| about)? ?(?P<label>.*)"), _timer),
     (_r(r"remind me (to |that |about )(?P<label>.+?) in (?P<n>" + NUM[1:-1] + r") (?P<unit>" + UNIT[1:-1] + r")"), _timer),
+    (_r(r"(please )?remind me .+"), _remind),
+    (_r(r"(good morning( owen)?|brief me|(give me )?(my |the )?(morning|daily) briefing|what('?s| is| does) my day( look)?( like)?( today)?)"),
+     lambda m: Match("briefing")),
     (_r(r"(set |start )?(a |an )?timer (for )?(?P<n>" + NUM[1:-1] + r") (?P<unit>" + UNIT[1:-1] + r")"), _timer),
     (_r(r"(set |start )?(a |an )?(?P<n>" + NUM[1:-1] + r")[ -](?P<unit>" + UNIT[1:-1] + r") timer"), _timer),
     (_r(r"(cancel|stop|clear)( all)?( the| my)? (timers?|reminders?)"), lambda m: Match("cancel_timer")),

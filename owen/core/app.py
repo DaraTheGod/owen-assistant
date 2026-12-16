@@ -6,6 +6,7 @@ import datetime as dt
 import logging
 import re
 import threading
+import time
 
 from typing import Callable
 
@@ -23,7 +24,10 @@ from owen.skills.base import ToolRegistry
 log = logging.getLogger("owen.app")
 
 
-_WAKE_RE = re.compile(r"^[\W]*(?:(?:hey|hi|ok|okay|a)\W+)?(?:owen|owan|owin|oen|o'?wen)s?\b\W*", re.I)
+# Whisper spells "Owen" many ways; allow it after up to 3 lead-in words ("hey", "okay so", ...).
+_WAKE_RE = re.compile(
+    r"^\W*(?:[\w']+\W+){0,3}?"
+    r"(?:owen|owan|owin|owyn|oen|o'wen|oh\W*wh?[ei]n|o\W+when|oven|rowan)(?:'?s)?\b\W*", re.I)
 
 
 def split_wake(text: str) -> str | None:
@@ -199,7 +203,7 @@ class Owen:
         self.bus.set(state)
         audio = await asyncio.to_thread(
             self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 20),
-            start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.015))
+            start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.01))
         self.bus.level(0.0)
         if audio is None:
             return ""
@@ -269,6 +273,19 @@ class Owen:
         self.mic = Mic(v.get("input_device"))
         self.mic.start()
 
+    def _track_level(self, shown: float) -> None:
+        self._peak = max(getattr(self, "_peak", 0.0), shown / 6)  # undo the overlay's x6 scaling
+
+    def _report_level(self) -> None:
+        """Every 30 s log the loudest mic level, so a too-quiet or wrong mic shows up in the log."""
+        now = time.monotonic()
+        if now - getattr(self, "_peak_t", 0.0) < 30:
+            return
+        peak, self._peak, self._peak_t = getattr(self, "_peak", 0.0), 0.0, now
+        need = self.vcfg.get("min_speech_rms", 0.01)
+        log.info("mic peak level %.3f (speech starts at %.3f)%s", peak, need,
+                 " - mic too quiet or wrong input_device?" if peak < need else "")
+
     def _spoken_wake(self) -> str | None:
         """Blocking fallback when there is no wake model: Whisper listens for 'Owen ...'.
         Returns the words after the wake phrase ('' = just woken), or None when stopping."""
@@ -282,13 +299,16 @@ class Owen:
                 self.mic.read(timeout=0.2)
                 continue
             audio = record_utterance(
-                self.mic, silence_s=0.8, max_s=8, start_timeout_s=2, min_rms=v.get("min_speech_rms", 0.015),
+                self.mic, silence_s=0.8, max_s=8, start_timeout_s=5, min_rms=v.get("min_speech_rms", 0.01),
+                on_level=self._track_level,
                 cancel=lambda: self.ptt.is_set() or self.stopping.is_set() or self.mic_muted.is_set())
+            self._report_level()
             if audio is None:
                 continue
             text = self.stt.transcribe(audio)
             rest = split_wake(text)
-            log.debug("idle heard: %r -> %r", text, rest)
+            if text:
+                log.info("idle heard: %r%s", text, "" if rest is not None else " (no 'Owen' - ignored)")
             if rest is not None:
                 return rest
         return None
@@ -309,6 +329,7 @@ class Owen:
             else:
                 text = await self.listen(start_timeout=timeout)
             if not text:
+                log.info("no speech heard - going idle (say \"Owen, ...\" or press push-to-talk)")
                 break
             log.info("heard: %s", text)
             reply = await self.handle(text)
@@ -338,10 +359,13 @@ class Owen:
             self.bus.notify("No wake word model yet - say \"Owen, ...\" or press "
                             f"{self.vcfg.get('ptt_hotkey', 'ctrl+alt+o')} to talk.")
         log.info("listening for wake word / push-to-talk")
+        just_started = True  # right after the greeting, listen straight away - no wake word needed
         try:
             while not self.stopping.is_set():
                 first = ""
-                if self.wake is None and self.vcfg.get("spoken_wake_fallback", True):
+                if just_started:
+                    just_started = False
+                elif self.wake is None and self.vcfg.get("spoken_wake_fallback", True):
                     got = await asyncio.to_thread(self._spoken_wake)
                     if got is None:
                         break

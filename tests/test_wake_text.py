@@ -11,6 +11,13 @@ from owen.llm.router import clean
     ("okay owen what time is it", "what time is it"),
     ("Open YouTube.", None),
     ("I owe nothing", None),
+    ("Oh, when, play some music.", "play some music."),
+    ("Owen's open Spotify", "open Spotify"),
+    ("Hey Owan, mute", "mute"),
+    ("Okay so Owen, what's the weather", "what's the weather"),
+    ("Rowan open Telegram", "open Telegram"),
+    ("I know when to stop", None),
+    ("Please open Chrome now", None),
 ])
 def test_split_wake(heard: str, rest: str | None) -> None:
     assert split_wake(heard) == rest

@@ -52,7 +52,7 @@ voice:
   max_record_seconds: 20
   start_timeout_seconds: 5
   follow_up_seconds: 6    # after replying, keep listening this long without the wake word
-  min_speech_rms: 0.015   # raise if background noise triggers recording
+  min_speech_rms: 0.01    # raise if background noise triggers recording; lower if Owen never hears you
   tts_voice: en-GB-RyanNeural
   tts_rate: "+5%"
 

@@ -65,6 +65,9 @@ def press_key(key: str) -> str:
         keys = parse_keys(key)
     except KeyError as e:
         return f"I don't know the key {e.args[0]}."
+    if keys not in (["win"], ["esc"]) and _input.close_shell_search():
+        return ("The Windows Start/search panel was in front, so I closed it instead of pressing keys there. "
+                "Focus the app first.")
     if len(keys) == 1:
         _input.tap(keys[0])
     else:

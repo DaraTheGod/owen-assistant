@@ -95,6 +95,9 @@ def type_into(element: str, text: str, replace: bool = True) -> str:
     if element and not hit:
         return f"I couldn't find '{element}'. Take a fresh ui_snapshot."
     _input.focus_window(screen._last_hwnd)
+    if _input.close_shell_search():
+        return ("The Windows Start/search panel was in front, so I closed it instead of typing there. "
+                "Use search_in_app to search inside an app.")
     if hit:
         el = hit[1]
         val = _value(el)
@@ -120,6 +123,88 @@ def type_into(element: str, text: str, replace: bool = True) -> str:
     if not _input.type_text(text):
         return "Windows blocked the typing - the app may be running as administrator."
     return f"Typed into '{hit[0]}'." if hit else "Typed into the focused field."
+
+
+# ---------------------------------------------------------------- in-app search
+EDIT_TYPES = {50004, 50003}                     # Edit, ComboBox
+SEARCH_WORDS = ("search", "find", "filter", "look up", "type a command", "address and search")
+# (title/process word, shortcut that focuses the app's own search box); first match wins
+SEARCH_SHORTCUTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("youtube", ("/",)),
+    ("telegram", ("ctrl", "k")), ("slack", ("ctrl", "k")), ("discord", ("ctrl", "k")),
+    ("visual studio code", ("ctrl", "shift", "f")), ("code.exe", ("ctrl", "shift", "f")),
+    ("spotify", ("ctrl", "k")),
+    ("file explorer", ("ctrl", "e")), ("explorer.exe", ("ctrl", "e")),
+    ("outlook", ("ctrl", "e")), ("gmail", ("/",)),
+    ("chrome", ("ctrl", "l")), ("edge", ("ctrl", "l")), ("firefox", ("ctrl", "l")),
+)
+
+
+def find_search_box() -> tuple[str, Any] | None:
+    """The app's own search field among the visible elements, if it has a named one."""
+    best = None
+    for name, el in screen.visible_elements():
+        low = name.lower()
+        if not any(w in low for w in SEARCH_WORDS):
+            continue
+        is_edit = screen._control_type(el) in EDIT_TYPES or \
+            str(screen.prop(el, "LocalizedControlType") or "").lower() in ("edit", "search box", "combo box")
+        if is_edit:
+            return name, el
+        best = best or (name, el)          # e.g. a "Search" button that opens the box
+    return best
+
+
+def _shortcut_for(hwnd: int) -> tuple[str, ...]:
+    hay = f"{_input.window_title(hwnd)} {_input.process_name(hwnd)}".lower()
+    for word, keys in SEARCH_SHORTCUTS:
+        if word in hay:
+            return keys
+    return ("ctrl", "f")
+
+
+def search_in_app(query: str) -> str:
+    """Search inside the app in front, in its own search box - never the Windows Start search."""
+    query = str(query or "").strip()
+    if not query:
+        return "What should I search for?"
+    _input.close_shell_search()
+    hwnd = _input.target_window()
+    if not hwnd or _input.is_shell_search(hwnd):
+        return "There's no app in front to search in. Open the app first."
+    _input.focus_window(hwnd)
+    title = _input.window_title(hwnd) or "the app"
+    hit = find_search_box()
+    how = ""
+    if hit:
+        name, el = hit
+        pos = screen.centre(el)
+        if pos and _input.click_at(*pos):
+            how = f"its '{name[:40]}' box"
+        else:
+            try:
+                el.SetFocus()
+                how = f"its '{name[:40]}' box"
+            except Exception:  # noqa: BLE001
+                how = ""
+        if how and screen._control_type(el) not in EDIT_TYPES:
+            time.sleep(0.4)                # a search button opened the real box
+    if not how:
+        keys = _shortcut_for(hwnd)
+        if len(keys) == 1:
+            _input.tap(keys[0])
+        else:
+            _input.hotkey(*keys)
+        how = "its search shortcut (" + "+".join(keys) + ")"
+    time.sleep(0.35)
+    if _input.close_shell_search():        # something stole focus - never type into Windows search
+        return "Windows search popped up, so I closed it and didn't type. Try clicking the app's search box."
+    _input.hotkey("ctrl", "a")
+    if not _input.type_text(query):
+        return "Windows blocked the typing - the app may be running as administrator."
+    time.sleep(0.1)
+    _input.tap("enter")
+    return f"Searched for '{query}' in {title[:60]} using {how}."
 
 
 def screen_size() -> tuple[int, int]:
@@ -278,7 +363,7 @@ def open_windows_settings(page: str = "") -> str:
 # ---------------------------------------------------------------- look -> act -> verify loop
 TASK_TOOLS = ("ui_snapshot", "ui_click", "ui_click_at", "ui_type", "scroll", "press_key", "look_at_screen",
               "open_app", "open_windows_settings", "click_on_screen", "read_screen",
-              "run_readonly_command", "open_website")
+              "run_readonly_command", "open_website", "search_in_app")
 
 TASK_PROMPT = """You are Owen's hands on a Windows laptop. Complete this goal step by step:
 GOAL: {goal}
@@ -288,6 +373,9 @@ ACT (one action: open_app/open_windows_settings, ui_click, ui_type, press_key, s
 VERIFY (snapshot again and check the action worked) before the next step.
 Rules:
 - Prefer direct tools (open_windows_settings, open_app) over clicking through menus.
+- To search INSIDE an app (a chat, song, video, file, setting), bring that app to the front and use
+  search_in_app. Never open the Windows Start menu / Windows search for that, and never press the
+  Windows key on its own.
 - Elements are referred to by their number in the LATEST snapshot.
 - If the snapshot doesn't list what you need (common in Telegram and other custom apps), ask
   look_at_screen for its (x, y) position and use ui_click_at, then ui_type with an empty element.
@@ -376,6 +464,9 @@ def setup(context: dict) -> list[Tool]:
             return f"Working on it in the background (task {job.id}). I'll tell you when it's done."
         return await run_task(context, goal)
 
+    async def search_t(query: str = "") -> str:
+        return await asyncio.to_thread(search_in_app, query)
+
     return [
         tool("ui_snapshot", "List the named buttons, fields and items in the window in front, numbered. "
              "Use before ui_click/ui_type.")(snap_t),
@@ -394,6 +485,11 @@ def setup(context: dict) -> list[Tool]:
              "ui_snapshot can't see what you need.", {"question": {"type": "string"}})(look_t),
         tool("open_windows_settings", "Open a Windows Settings page, e.g. display, bluetooth, wifi, sound, "
              "dark mode, notifications, battery, default apps, update.", {"page": {"type": "string"}})(settings_t),
+        tool("search_in_app", "Search INSIDE the app in front using its own search box (Telegram chats, "
+             "YouTube, Spotify, File Explorer, Settings, a web page...). Never uses Windows search.",
+             {"query": {"type": "string"}}, safety=Safety.NOTIFY,
+             describe=lambda a: f"Searching for {a.get('query')} in the app",
+             log=lambda a: "Search in app")(search_t),
         tool("computer_task", "Do a multi-step task in any app by looking at the screen and clicking/typing "
              "(e.g. change a Windows setting, fill a form). Set background=true for long tasks.",
              {"goal": {"type": "string"}, "background": {"type": "boolean"}})(task_t),

@@ -125,6 +125,9 @@ class FakeInput:
     def hotkey(self, *keys: str) -> None:
         self.calls.append(("hotkey", keys))
 
+    def close_shell_search(self) -> bool:
+        return False
+
     def type_text(self, text: str) -> None:
         self.calls.append(("type", text))
 

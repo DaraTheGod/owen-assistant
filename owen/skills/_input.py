@@ -115,10 +115,43 @@ def is_console(hwnd: int) -> bool:
     return window_class(hwnd) in CONSOLE_CLASSES
 
 
+SHELL_PROCESSES = {"searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe",
+                   "shellexperiencehost.exe", "searchui.exe"}
+
+
+def process_name(hwnd: int) -> str:
+    try:
+        import psutil
+        pid = wintypes.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return psutil.Process(pid.value).name().lower()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def is_shell_search(hwnd: int) -> bool:
+    """True when hwnd is the Windows Start menu / search panel (never type app searches there)."""
+    if not hwnd:
+        return False
+    if process_name(hwnd) in SHELL_PROCESSES:
+        return True
+    return window_class(hwnd) == "Windows.UI.Core.CoreWindow" and \
+        window_title(hwnd).strip().lower() in {"search", "start"}
+
+
+def close_shell_search() -> bool:
+    """If the Start menu / Windows search is in front, close it. Returns True if it was."""
+    if is_shell_search(foreground()):
+        tap("esc")
+        time.sleep(0.15)
+        return True
+    return False
+
+
 def _usable(hwnd: int) -> bool:
     u = ctypes.windll.user32
     return bool(hwnd) and bool(u.IsWindowVisible(hwnd)) and bool(window_title(hwnd)) \
-        and not is_own_window(hwnd) and not is_console(hwnd)
+        and not is_own_window(hwnd) and not is_console(hwnd) and not is_shell_search(hwnd)
 
 
 def target_window() -> int:

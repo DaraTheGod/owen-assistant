@@ -33,6 +33,13 @@ _WAKE_RE = re.compile(
     r"oh\W*wh?[ei]n|o\W+when|o\W+wen|oven|rowan)(?:'?s)?\b\W*"
     r"|open(?:'?s)?\s*[,.!?;:]+\s*)", re.I)
 
+# Mishearings that are also ordinary words ("I win", "or when", "Omen"): they count as the
+# name only at the very start of what was heard (after at most "hey/okay").
+_WAKE_LOOSE_RE = re.compile(
+    r"^\W*(?:(?:hey|hi|ok|okay|oh)\W+)?"
+    r"(?:omen|owens|o\W*win|i\W+win|i\W+will\W+win|i\W+went|or\W+when|oh\W+one|all\W+in|"
+    r"a\W*win|wen|when)(?:'?s)?\b\W*", re.I)
+
 # Greetings and filler people put before a command: "okay so now play ..." -> "play ..."
 _GREETING_RE = re.compile(
     r"^\W*(?:(?:hey|hi|hello|ok|okay|alright|all right|now|so|and|then|also|um+|uh+|erm|well|"
@@ -57,7 +64,17 @@ _COMMAND_START = {
 def split_wake(text: str) -> str | None:
     """'Hey Owen, open YouTube.' -> 'open YouTube.'; 'Owen.' -> ''; no wake phrase -> None."""
     m = _WAKE_RE.match(text or "")
-    return text[m.end():].strip() if m else None
+    if m:
+        return text[m.end():].strip()
+    m = _WAKE_LOOSE_RE.match(text or "")
+    if not m:
+        return None
+    rest = text[m.end():].strip()
+    # "When" / "all in" / "I win" alone or followed by a real command count; "when is the match" doesn't.
+    if not rest:
+        return rest
+    first = (re.findall(r"[\w']+", rest.lower()) or [""])[0]
+    return rest if first in _COMMAND_START else None
 
 
 def strip_greeting(text: str) -> str:
@@ -209,7 +226,7 @@ class Owen:
         prompt = f"{summary} Shall I go ahead?"
         try:
             for attempt in range(2):
-                await self.say(prompt, State.CONFIRMING)
+                await self.say(prompt, State.CONFIRMING, private=attempt == 0)
                 text = await self.listen(start_timeout=5.0, state=State.CONFIRMING)
                 if text:
                     return is_yes(text)          # any clear answer that isn't yes counts as no
@@ -234,9 +251,11 @@ class Owen:
                 print(f"owen> {await self.handle(text)}")
 
     # ---------- voice mode ----------
-    async def say(self, text: str, state: State = State.SPEAKING) -> None:
+    async def say(self, text: str, state: State = State.SPEAKING, private: bool = False) -> None:
         if not text or self.stopping.is_set():
             return
+        # Log both sides of the conversation, but never a confirm prompt (it can hold a message's text).
+        log.info("owen said: %s", "(asked you to confirm an action)" if private else text)
         async with self._speech:             # reminders and replies never talk over each other
             self.bus.set(state)
             self.tts.stop_event.clear()

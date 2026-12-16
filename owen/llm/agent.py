@@ -139,20 +139,21 @@ class Agent:
             return f"Error: no tool named {name}."
         self.tools_run.append((name, dict(args)))
         summary = tool.summary(args)
+        logged = tool.log_summary(args)
         if tool.safety == Safety.CONFIRM:
             ok = bool(self.confirm) and await self.confirm(summary)
             if not ok:
-                log_action(tool.safety, name, summary, "declined")
+                log_action(tool.safety, name, logged, "declined")
                 return "The user did not confirm. The action was NOT performed."
         elif tool.safety == Safety.NOTIFY and self.notify:
             await self.notify(summary)
         try:
             out = await tool.run(args)
-            log_action(tool.safety, name, summary, "done")
+            log_action(tool.safety, name, logged, "done")
             return str(out)[:6000]
         except Exception as e:  # noqa: BLE001 - report tool errors back to the model
             log.exception("tool %s failed", name)
-            log_action(tool.safety, name, summary, f"error: {type(e).__name__}")
+            log_action(tool.safety, name, logged, f"error: {type(e).__name__}")
             return f"Error: {type(e).__name__}: {e}"
 
 

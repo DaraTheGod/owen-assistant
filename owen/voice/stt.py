@@ -85,7 +85,11 @@ class STT:
         list(segs)
 
     def transcribe(self, audio: np.ndarray) -> str:
-        segs, _ = self.model.transcribe(audio, language="en", beam_size=1, vad_filter=True,
-                                        condition_on_previous_text=False)
+        try:  # bias Whisper toward the name so "Owen" isn't heard as "Omen" / "I win"
+            segs, _ = self.model.transcribe(audio, language="en", beam_size=1, vad_filter=True,
+                                            condition_on_previous_text=False, hotwords="Owen")
+        except TypeError:  # older faster-whisper without hotwords
+            segs, _ = self.model.transcribe(audio, language="en", beam_size=1, vad_filter=True,
+                                            condition_on_previous_text=False)
         text = " ".join(s.text.strip() for s in segs).strip()
         return "" if is_hallucination(text) else text

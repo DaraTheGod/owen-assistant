@@ -76,6 +76,49 @@ def _open(m: re.Match) -> Match | None:
     return Match("open_app", {"name": target})
 
 
+def _press(m: re.Match) -> Match | None:
+    from owen.skills.screen import parse_keys  # lazy: keeps the router light
+    try:
+        parse_keys(m.group("k"))
+    except KeyError:
+        return None  # "press play" etc. -> let the agent decide
+    return Match("press_key", {"key": m.group("k")})
+
+
+VAGUE_TARGET = re.compile(r"^(it|this|that|this one|that one|(the )?(first|second|third|fourth|fifth|last|next|top|\d+(st|nd|rd|th))( (one|result|video|song|item|chat))?|one|them)$")
+
+
+def _click(m: re.Match) -> Match | None:
+    name = m.group("n").strip()
+    if VAGUE_TARGET.match(name):
+        return None  # "select the second one" needs to look at the screen -> agent
+    return Match("click_on_screen", {"name": name})
+
+
+def _email(m: re.Match) -> Match | None:
+    to = m.group("to").strip()
+    if to.startswith(("my ", "the ", "our ")):
+        return None  # "my boss" -> the agent can check memory for the address
+    args = {"to": to}
+    if m.group("sub"):
+        args["subject"] = m.group("sub")
+    if m.group("svc"):
+        args["service"] = m.group("svc")
+    return Match("draft_email", args)
+
+
+def _keep_case(original: str, args: dict) -> dict:
+    """Free-text fields (messages, subjects) keep the user's own capitalisation."""
+    low = original.lower()
+    for key in ("message", "subject"):
+        value = args.get(key)
+        if isinstance(value, str) and value:
+            i = low.find(value)
+            if i >= 0:
+                args[key] = original[i:i + len(value)]
+    return args
+
+
 def _timer(m: re.Match) -> Match:
     g = m.groupdict()
     label = (g.get("label") or "").strip()
@@ -103,6 +146,31 @@ RULES: list[Rule] = [
     (_r(r"(next|skip)( this)?( song| track| video)?|play the next( song| track| video)?"), lambda m: Match("media", {"action": "next"})),
     (_r(r"(previous|last|go back a)( song| track| video)?|play the previous( song| track| video)?"),
      lambda m: Match("media", {"action": "previous"})),
+    # screen: scroll / keys / click
+    (_r(r"scroll( the page| it)? (?P<d>up|down)( (?P<a>a bit|a little|a lot|more|a little more|a bit more))?"),
+     lambda m: Match("scroll", {"direction": m.group("d"), **({"amount": m.group("a")} if m.group("a") else {})})),
+    (_r(r"(?P<d>page) (?P<dir>up|down)"), lambda m: Match("press_key", {"key": f"page {m.group('dir')}"})),
+    (_r(r"(go )?(?P<d>up|down) (a bit|a little|a lot|more)"),
+     lambda m: Match("scroll", {"direction": m.group("d"), "amount": m.group(3)})),
+    (_r(r"(press|hit) (the )?(?P<k>[a-z0-9+ ]{1,25}?)( key| button)?"), _press),
+    (_r(r"(click|tap|select|choose|pick)( on)?( the)? (?P<n>.{1,60}?)( button| link| tab)?"),
+     _click),
+    # telegram
+    (_r(r"(tell|send|message|text|telegram) (?P<c>[a-z0-9 .'-]{1,40}?) (on|in|via|through) telegram( that| saying|,)? (?P<msg>.+)"),
+     lambda m: Match("send_telegram", {"contact": m.group("c"), "message": m.group("msg")})),
+    (_r(r"(send|write) (a )?(telegram )?message to (?P<c>[a-z0-9 .'-]{1,40}?) (on|in|via) telegram( that| saying|,)? (?P<msg>.+)"),
+     lambda m: Match("send_telegram", {"contact": m.group("c"), "message": m.group("msg")})),
+    (_r(r"(open|go to|show)( the| my)? telegram chat (with|for) (?P<c>.{1,40})|(open|go to) (?P<c2>.{1,40}?) (on|in) telegram"),
+     lambda m: Match("open_telegram_chat", {"contact": m.group("c") or m.group("c2")})),
+    # spotify
+    (_r(r"(play|put on|search( for)?) (?P<q>.+?) (on|in|from) spotify"), lambda m: Match("play_on_spotify", {"query": m.group("q")})),
+    # email drafts
+    (_r(r"(draft|write|compose|start) (an |a )?(new )?(e-?mail) to (?P<to>[a-z0-9@._ -]{1,60}?)( (on|in|with) (?P<svc>gmail|outlook|hotmail))?( (about|regarding|re) (?P<sub>.+))?"),
+     _email),
+    # new tab / window on request
+    (_r(r"(play|put on|search) (?P<q>.+?) (on|in) youtube (in|on) a new (tab|window)"),
+     lambda m: Match("play_on_youtube", {"query": m.group("q"), "new": True})),
+    (_r(r"(open|launch) (?P<s>.+?) in a new (tab|window)"), lambda m: Match("open_website", {"site": m.group("s"), "new": True})),
     # youtube
     (_r(r"(play|put on|search) (?P<q>.+?) (on|in|from) youtube"), lambda m: Match("play_on_youtube", {"query": m.group("q")})),
     (_r(r"youtube (?P<q>.+)"), lambda m: Match("play_on_youtube", {"query": m.group("q")})),
@@ -149,6 +217,7 @@ class Router:
             if m:
                 result = build(m)
                 if result and self.available(result.tool):
+                    _keep_case(text, result.args)
                     return result
                 return None  # matched a rule but can't handle it here: let the agent decide
         return None

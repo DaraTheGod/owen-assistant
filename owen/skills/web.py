@@ -4,10 +4,13 @@ from __future__ import annotations
 import json
 import logging
 import re
+import subprocess
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
 
+from owen.skills import _input, _win
 from owen.skills.base import Tool, tool
 
 log = logging.getLogger(__name__)
@@ -21,6 +24,9 @@ SITES = {"youtube": "https://www.youtube.com", "gmail": "https://mail.google.com
          "outlook": "https://outlook.live.com/mail", "chatgpt": "https://chatgpt.com",
          "netflix": "https://www.netflix.com", "maps": "https://maps.google.com",
          "telegram web": "https://web.telegram.org", "claude": "https://claude.ai"}
+TITLES = {"youtube": "YouTube", "facebook": "Facebook", "messenger": "Messenger",
+          "outlook": "Outlook", "netflix": "Netflix", "claude": "Claude", "gmail": "Gmail", "google": "Google", "maps": "Google Maps", "telegram web": "Telegram",
+          "chatgpt": "ChatGPT", "github": "GitHub"}  # window-title text for each site
 
 
 def http_get(url: str, timeout: float = 10) -> str:
@@ -29,9 +35,43 @@ def http_get(url: str, timeout: float = 10) -> str:
         return r.read().decode("utf-8", errors="replace")
 
 
-def open_website(site: str, prefer_app: bool = True) -> str:
-    key = site.strip().lower()
-    if prefer_app and key in SITES:  # "open youtube" -> the YouTube app if it's installed
+def open_in_chrome(url: str, new_window: bool = False) -> None:
+    """Open a URL with Chrome (a new tab in the open window); fall back to the default browser."""
+    chrome = _win.chrome_path()
+    if chrome:
+        args = [chrome] + (["--new-window"] if new_window else []) + [url]
+        try:
+            subprocess.Popen(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return
+        except OSError:
+            log.exception("chrome launch failed")
+    webbrowser.open(url, new=1 if new_window else 2)
+
+
+def navigate_window(hwnd: int, url: str) -> bool:
+    """Bring a browser window to the front and load url in its current tab."""
+    if not _win.focus(hwnd):
+        return False
+    time.sleep(0.25)
+    _input.hotkey("ctrl", "l")
+    time.sleep(0.1)
+    _input.type_text(url)
+    _input.tap("enter")
+    return True
+
+
+def site_key(site: str) -> str:
+    return site.strip().lower().removeprefix("www.").removesuffix(".com")
+
+
+def open_website(site: str, new: bool = False, prefer_app: bool = True) -> str:
+    key = site_key(site)
+    known = key in SITES
+    if known and not new:  # reuse a window that already shows it
+        win = _win.find_window(TITLES.get(key, key))
+        if win and _win.focus(win[0]):
+            return f"Switching to {TITLES.get(key, site.strip())}."
+    if known and prefer_app and not new:  # "open youtube" -> the YouTube app if it's installed
         from owen.skills.system import open_installed_app
         try:
             app = open_installed_app(key)
@@ -42,14 +82,15 @@ def open_website(site: str, prefer_app: bool = True) -> str:
             return f"Opening {app}."
     url = SITES.get(key)
     if not url:
-        if re.match(r"^https?://", key):
-            url = site.strip()
-        elif re.match(r"^[\w-]+(\.[\w-]+)+(/.*)?$", key):
-            url = "https://" + site.strip()
+        raw = site.strip()
+        if re.match(r"^https?://", raw, re.I):
+            url = raw
+        elif re.match(r"^[\w-]+(\.[\w-]+)+(/.*)?$", raw):
+            url = "https://" + raw
         else:
-            url = "https://www.google.com/search?q=" + urllib.parse.quote_plus(site)
-    webbrowser.open(url)
-    return f"Opening {site}."
+            url = "https://www.google.com/search?q=" + urllib.parse.quote_plus(raw)
+    open_in_chrome(url)  # Chrome adds a new tab to the open window
+    return f"Opening {site.strip()}" + (" in a new tab." if new else ".")
 
 
 def first_video_id(html: str) -> str | None:
@@ -57,22 +98,58 @@ def first_video_id(html: str) -> str | None:
     return m.group(1) if m else None
 
 
-def play_on_youtube(query: str) -> str:
+def youtube_app_search(hwnd: int, query: str) -> bool:
+    """The YouTube app has no address bar: use its search box ('/') instead."""
+    if not _win.focus(hwnd):
+        return False
+    time.sleep(0.3)
+    _input.tap("escape")
+    _input.type_text("/")
+    time.sleep(0.2)
+    _input.hotkey("ctrl", "a")
+    _input.type_text(query)
+    _input.tap("enter")
+    return True
+
+
+def play_on_youtube(query: str, new: bool = False) -> str:
     results = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query)
     try:
         vid = first_video_id(http_get(results))
     except Exception:
         log.exception("youtube search failed")
         vid = None
-    if vid:
-        webbrowser.open(f"https://www.youtube.com/watch?v={vid}")
-        return f"Playing {query} on YouTube."
-    webbrowser.open(results)
-    return f"Here are YouTube results for {query}."
+    url = f"https://www.youtube.com/watch?v={vid}" if vid else results
+    done = f"Playing {query} on YouTube." if vid else f"Here are YouTube results for {query}."
+    if not new:
+        win = _win.find_window("YouTube")
+        if win:
+            if _win.is_browser_tab(win[1]):
+                if navigate_window(win[0], url):
+                    return done
+            elif youtube_app_search(win[0], query):
+                return f"Searching YouTube for {query}. Say 'click' and the title to pick one."
+    open_in_chrome(url)
+    return done
+
+
+def play_on_spotify(query: str) -> str:
+    """Open the Spotify app on a search for the query (web player if the app isn't installed)."""
+    query = query.strip()
+    if not query:
+        return "What should I play on Spotify?"
+    q = urllib.parse.quote(query)
+    from owen.skills import system  # local import: system imports nothing from web
+    try:
+        system.launch(f"spotify:search:{q}")
+    except OSError:
+        open_in_chrome(f"https://open.spotify.com/search/{q}")
+        return f"Spotify app not found, so I opened {query} in the Spotify web player."
+    return f"Searching Spotify for {query}. Pick a result and it'll play."
 
 
 def web_search(query: str) -> str:
-    webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote_plus(query))
+    open_in_chrome("https://www.google.com/search?q=" + urllib.parse.quote_plus(query))
     return f"Searching for {query}."
 
 
@@ -127,10 +204,13 @@ def setup(context: dict) -> list[Tool]:
         return weather(city, cfg.get("weather_city", ""), cfg.get("units", "metric"))
 
     return [
-        tool("open_website", "Open a website by name or URL in the browser.",
-             {"site": {"type": "string"}})(open_website),
-        tool("play_on_youtube", "Search YouTube and play the first matching video (music, videos).",
-             {"query": {"type": "string"}})(play_on_youtube),
+        tool("open_website", "Open a website by name or URL (reuses an open window; new=true for a new tab).",
+             {"site": {"type": "string"}, "new": {"type": "boolean"}})(open_website),
+        tool("play_on_youtube", "Play the first YouTube video for a query, in the open YouTube tab "
+             "(new=true for a new tab).",
+             {"query": {"type": "string"}, "new": {"type": "boolean"}})(play_on_youtube),
+        tool("play_on_spotify", "Open Spotify on a search for a song, artist or playlist.",
+             {"query": {"type": "string"}})(play_on_spotify),
         tool("web_search", "Open a Google search in the browser for the user to look at.",
              {"query": {"type": "string"}})(web_search),
         tool("weather", "Current weather and today's forecast. city is optional (defaults to home).",

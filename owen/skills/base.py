@@ -34,6 +34,11 @@ class Tool:
             return self.describe(args)
         return f"{self.name} with {args}"
 
+    def log_summary(self, args: dict) -> str:
+        """What goes into data/actions.log: a redacted line if the tool sets extra['log'] (no message text)."""
+        redact = self.extra.get("log")
+        return redact(args) if redact else self.summary(args)
+
     async def run(self, args: dict) -> Any:
         result = self.fn(**args)
         if inspect.isawaitable(result):
@@ -42,14 +47,16 @@ class Tool:
 
 
 def tool(name: str, description: str, parameters: dict | None = None,
-         safety: Safety = Safety.AUTO, describe: Callable[[dict], str] | None = None):
+         safety: Safety = Safety.AUTO, describe: Callable[[dict], str] | None = None,
+         log: Callable[[dict], str] | None = None):
     """Decorator: @tool("get_time", "Current local time") def get_time(): ..."""
     schema = parameters or {}
     if schema.get("type") != "object":  # shorthand: a dict of properties, all optional
         schema = {"type": "object", "properties": schema, "required": []}
 
     def wrap(fn: Callable[..., Any | Awaitable[Any]]) -> Tool:
-        return Tool(name, description, schema, fn, safety, describe)
+        return Tool(name, description, schema, fn, safety, describe,
+                    extra={"log": log} if log else {})
     return wrap
 
 

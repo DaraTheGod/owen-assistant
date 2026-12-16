@@ -13,7 +13,7 @@ from owen.core.config import DATA, ROOT
 from owen.core.events import EventBus
 from owen.core.safety import is_yes
 from owen.core.state import State, StateBus
-from owen.core.tasks import TaskScheduler
+from owen.core.tasks import TaskManager, TaskScheduler
 from owen.llm.agent import Agent
 from owen.llm.client import LLMClient
 from owen.llm.router import Router
@@ -30,6 +30,16 @@ def split_wake(text: str) -> str | None:
     """'Hey Owen, open YouTube.' -> 'open YouTube.'; 'Owen.' -> ''; no wake phrase -> None."""
     m = _WAKE_RE.match(text or "")
     return text[m.end():].strip() if m else None
+
+
+def announce_text(title: str, status: str, result: str) -> str:
+    """What Owen says when a background job ends. The first line of the result is the headline."""
+    head = (result or "").strip().splitlines()[0][:160] if (result or "").strip() else ""
+    if status == "done":
+        return f"{title} is done. {head + '. ' if head else ''}Want a summary?".replace("..", ".")
+    if status == "failed":
+        return f"{title} failed. {head}".strip()
+    return f"{title} was {status}."
 
 
 def greeting(title: str = "") -> str:
@@ -49,12 +59,14 @@ class Owen:
         self.tools = ToolRegistry()
         self.events = EventBus()
         self.tasks = TaskScheduler(self.events)
+        self.jobs = TaskManager(self.events)
         self.tools.discover(context={"llm": self.llm, "memory": self.memory, "cfg": cfg,
-                                     "events": self.events, "tasks": self.tasks})
+                                     "events": self.events, "tasks": self.tasks, "jobs": self.jobs})
         self.router = Router(available=lambda n: self.tools.get(n) is not None,
                              enabled=cfg.get("skills", {}).get("router_fast_path", True))
         self.on_open_settings: Callable[[], None] | None = None   # set by the GUI (thread-safe signal)
         self.events.subscribe("reminder", self._on_reminder)
+        self.events.subscribe("task_done", self._on_task_done)
         self.events.subscribe("open_settings", self._on_open_settings)
         self._speech = asyncio.Lock()
         self.voice_mode = False
@@ -101,6 +113,22 @@ class Owen:
             self.bus.set(before if before != State.SPEAKING else State.IDLE)
         else:
             print(f"\nowen> {text}")
+
+    async def _on_task_done(self, id: int = 0, title: str = "", status: str = "done",  # noqa: A002
+                            result: str = "") -> None:
+        """Announce a finished background job, but only once Owen is idle (never mid-sentence)."""
+        text = announce_text(title, status, result)
+        self.bus.notify(text)
+        if not (self.voice_mode and self.tts):
+            print(f"\nowen> {text}")
+            return
+        for _ in range(600):                    # wait up to ~5 min for a quiet moment
+            if self.bus.state in (State.IDLE, State.ERROR) or self.stopping.is_set():
+                break
+            await asyncio.sleep(0.5)
+        if not self.stopping.is_set():
+            await self.say(text)
+            self.bus.set(State.IDLE)
 
     def _on_open_settings(self) -> None:
         if self.on_open_settings:

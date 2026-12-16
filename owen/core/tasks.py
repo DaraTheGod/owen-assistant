@@ -67,3 +67,77 @@ class TaskScheduler:
                 t.task.cancel()
                 n += 1
         return n
+
+
+# ---------------------------------------------------------------- background jobs
+
+@dataclass
+class BgTask:
+    id: int
+    title: str
+    status: str = "running"          # running | done | failed | cancelled
+    started: float = field(default_factory=time.time)
+    finished: float | None = None
+    result: str = ""
+    task: asyncio.Task | None = field(default=None, repr=False)
+
+    def age(self) -> float:
+        return (self.finished or time.time()) - self.started
+
+
+class TaskManager:
+    """Runs long jobs (coding agent, builds, watches) as asyncio tasks.
+
+    When a job ends the bus publishes "task_done" with id, title, status and result,
+    so Owen can announce it once it is idle."""
+
+    def __init__(self, events: EventBus, keep: int = 20) -> None:
+        self.events = events
+        self.jobs: dict[int, BgTask] = {}
+        self._ids = itertools.count(1)
+        self._keep = keep
+
+    def start(self, title: str, factory) -> BgTask:
+        """factory: a no-arg callable returning a coroutine that resolves to a short result string."""
+        job = BgTask(next(self._ids), title.strip() or "task")
+        job.task = asyncio.get_running_loop().create_task(self._run(job, factory))
+        self.jobs[job.id] = job
+        self._trim()
+        return job
+
+    async def _run(self, job: BgTask, factory) -> None:
+        try:
+            out = await factory()
+            job.status, job.result = "done", str(out or "").strip()
+        except asyncio.CancelledError:
+            job.status, job.result = "cancelled", ""
+            job.finished = time.time()
+            return
+        except Exception as e:  # report, never crash the loop
+            job.status, job.result = "failed", f"{type(e).__name__}: {e}"[:300]
+        job.finished = time.time()
+        await self.events.publish("task_done", id=job.id, title=job.title,
+                                  status=job.status, result=job.result)
+
+    def list(self, running_only: bool = False) -> list[BgTask]:
+        jobs = sorted(self.jobs.values(), key=lambda j: j.started)
+        return [j for j in jobs if j.status == "running"] if running_only else jobs
+
+    def get(self, job_id: int) -> BgTask | None:
+        return self.jobs.get(job_id)
+
+    def cancel(self, job_id: int | None = None) -> int:
+        """Cancel one running job, or all of them when job_id is None."""
+        targets = [self.jobs.get(job_id)] if job_id is not None else list(self.jobs.values())
+        n = 0
+        for j in targets:
+            if j and j.status == "running" and j.task:
+                j.task.cancel()
+                j.status = "cancelled"
+                n += 1
+        return n
+
+    def _trim(self) -> None:
+        old = [j for j in self.list() if j.status != "running"]
+        for j in old[: max(0, len(self.jobs) - self._keep)]:
+            self.jobs.pop(j.id, None)

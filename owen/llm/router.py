@@ -115,6 +115,8 @@ RULES: list[Rule] = [
     (_r(r"(what|which|list)( are)?( my)? (timers|reminders)( are running)?|how (long|much time)( is)? left( on the timer)?"),
      lambda m: Match("list_timers")),
     # open / close
+    (_r(r"(open|launch) (the |my )?(?P<p>.+?) project( in (vs ?)?code)?"),
+     lambda m: Match("open_project", {"project": m.group("p")})),
     (_r(r"(open|launch|start|run) (.+)"), lambda m: _open(re.match(r"(.+)", m.group(2)))),
     (_r(r"(close|quit|exit|kill) (the )?(.+?)( app| application| window)?"), lambda m: Match("close_app", {"name": m.group(3)})
      if len(m.group(3).split()) <= 3 else None),

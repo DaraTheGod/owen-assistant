@@ -93,6 +93,29 @@ def starts_media(tools_run: list[tuple[str, dict]]) -> bool:
     return False
 
 
+SILENT_TOOLS = frozenset({
+    "open_app", "open_website", "media", "volume", "brightness", "scroll", "press_key", "window",
+    "play_on_spotify", "play_on_youtube", "dark_mode", "quick_setting", "browser_open",
+})
+_QUESTION_START = {"what", "what's", "whats", "how", "how's", "is", "are", "does", "do", "which",
+                   "who", "when", "where", "why", "can", "could", "tell"}
+_TROUBLE_RE = re.compile(
+    r"\b(error|sorry|couldn't|could not|can't|cannot|unable|failed|not found|no such|didn't|won't|"
+    r"which one|did you mean|not installed)\b", re.I)
+
+
+def quiet_ack(text: str, reply: str, tools_run: list[tuple[str, dict]],
+              silent: frozenset[str] | set[str] = SILENT_TOOLS) -> bool:
+    """True when a chime is enough: a simple action that worked, and you didn't ask a question.
+    Errors, questions back, and answers to your questions are always spoken."""
+    if not tools_run or any(name not in silent for name, _ in tools_run):
+        return False
+    words = re.findall(r"[\w']+", strip_greeting(text).lower())
+    if not words or words[0] in _QUESTION_START or text.rstrip().endswith("?"):
+        return False
+    return not (reply.rstrip().endswith("?") or _TROUBLE_RE.search(reply))
+
+
 def looks_like_command(text: str, router: Router | None = None) -> bool:
     """Is this something said TO Owen (vs. a video/ad playing in the background)?"""
     if split_wake(text) is not None:
@@ -476,7 +499,14 @@ class Owen:
                 text = rest
             self.agent.tools_run.clear()
             reply = await self.handle(text)
-            await self.say(reply)
+            silent = set(v.get("silent_tools") or SILENT_TOOLS)
+            if v.get("silent_actions", True) and quiet_ack(text, reply, self.agent.tools_run, silent):
+                print(f"owen> {reply}  (chime only)")
+                log.info("owen (quiet): %s", reply)
+                await asyncio.to_thread(beep, "done", v.get("output_device"))
+                self.bus.set(State.IDLE)
+            else:
+                await self.say(reply)
             timeout = v.get("follow_up_seconds", 8)
             if timeout <= 0:
                 break

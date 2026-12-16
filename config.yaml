@@ -67,6 +67,8 @@ voice:
   follow_up_seconds: 8    # after replying, keep listening this long without the wake word
   min_speech_rms: 0.01    # raise if background noise triggers recording; lower if Owen never hears you
   echo_tail_seconds: 0.45 # stay deaf this long after Owen speaks (raise if it hears itself)
+  silent_actions: true    # simple actions that worked (open app, volume, music, scroll...) get a chime, not a sentence
+  silent_tools: []        # empty = the default list; or name them, e.g. [open_app, volume, media, scroll]
   tts_voice: en-GB-RyanNeural
   tts_rate: "+5%"
 

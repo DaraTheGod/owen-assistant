@@ -24,3 +24,16 @@ def test_answers_never_dropped() -> None:
 def test_empty() -> None:
     assert not is_echo("", SAID)
     assert not is_echo("hello", "")
+
+
+def test_short_reply_to_a_question_is_kept() -> None:
+    said = "Telegram is open on Saved Messages. Want me to open it?"
+    assert not is_echo("Open it.", said)
+    assert not is_echo("yes open it", said)
+    assert is_echo("Open it.", "Okay, I'll open it.")  # no question asked -> still echo
+
+
+def test_prompt_and_hotwords_know_saved_messages() -> None:
+    from owen.voice.stt import BASE_HOTWORDS, build_prompt
+    assert "Saved Messages" in build_prompt(None)
+    assert "Saved Messages" in BASE_HOTWORDS

@@ -64,6 +64,10 @@ def _r(pattern: str) -> re.Pattern:
     return re.compile("^(?:" + pattern + ")$")  # group so ^/$ bind every alternative
 
 
+_FILLER = {"my", "it", "this", "that", "the", "a", "an", "me", "up", "them", "one", "something", "your", "his",
+           "her", "our", "their", "those", "these", "there", "here", "again", "please", "and", "to", "so"}
+
+
 def _open(m: re.Match) -> Match | None:
     target = m.group(1).strip()
     if SELF_SETTINGS.match(target):
@@ -71,6 +75,8 @@ def _open(m: re.Match) -> Match | None:
     if target.startswith(("the file", "file ", "folder", "my ", "the folder")) or len(target.split()) > 4:
         return None  # files/folders/descriptions need the agent
     target = re.sub(r"^the ", "", target)
+    if len(target) < 3 or target in _FILLER:
+        return None  # "open my" / "open it" = cut off or a follow-up: let the agent use context
     if target in SITE_WORDS or re.search(r"\.(com|org|net|io|dev|ai|co|app|gov|edu)\b", target):
         return Match("open_website", {"site": target})
     return Match("open_app", {"name": target})

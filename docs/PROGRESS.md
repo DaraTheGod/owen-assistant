@@ -17,7 +17,9 @@ Last updated: 2026-12-17 · Tests: **300 passed** · Spec: [PLAN.md](PLAN.md) (�
 | 9 | Proactive alerts (§14d) — silent when `modes.STATE.quiet` | ⬜ todo | |
 | 10 | Optional Rust upgrades (only after measuring) | ⬜ optional | |
 
-Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc.
+Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus the listening/follow-up fix
+(stt_model auto = large-v3-turbo on GPU, hotwords, "Open it." after Owen's question is no longer echo,
+"open my"/"open it" no longer hit the fast path, persona reads mis-hearings by sound and context).
 
 ## The user's list (given after Phase 7)
 
@@ -29,7 +31,7 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc.
 | 4 | Smoother scrolling | ✅ done | 5cc28f6 |
 | 5 | Read the screen instantly | ✅ done | eac96ef |
 | 6 | Click/type/search in the right in-app search box, never Windows search | ✅ done | b12c614 |
-| 8 | Multi-step actions: make a plan, do it step by step, ask when unsure | ✅ done — `plan_task` (owen/skills/planner.py): smart model plans ≤6 steps, a sub-agent runs each step with the same safety levels, stops on a question / stuck / declined 🔴; optional background job | (this commit) |
+| 8 | Multi-step actions: make a plan, do it step by step, ask when unsure | ✅ done — `plan_task` (owen/skills/planner.py): smart model plans ≤6 steps, a sub-agent runs each step with the same safety levels, stops on a question / stuck / declined 🔴; optional background job | 2030da7 |
 | 7 | Works in the installed app (not only when run from VS Code) | ⬜ todo (with #10) | |
 | 9 | "Do anything I can do on my laptop, safely, ask back when unsure" | 🟡 ongoing goal — covered by #8 plus phases 8–9 | |
 | 10 | setup.exe installer (start with Windows + on/off toggle) | ⬜ todo — **needs OK to install PyInstaller**; Inno Setup also needed | |
@@ -42,12 +44,13 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc.
 4. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **7a05d12**.
-- Local, not pushed: item 8 planner commit.
+- Pushed up to: **2030da7**.
+- Local, not pushed: listening/follow-up voice fix.
 
 ## Known issues / notes
 - Wake word model `models/hey_owen.onnx` is custom; spoken "Owen, ..." and Ctrl+Alt+O are fallbacks.
 - Items 1–6 are tested with unit tests; real-laptop feedback from the user still pending.
+- First start with `stt_model: auto` downloads large-v3-turbo once (~1.6 GB); falls back to small.en.
 - Heavy deps not installed and need permission: pyinstaller, mss, Pillow.
 
 ## Reports

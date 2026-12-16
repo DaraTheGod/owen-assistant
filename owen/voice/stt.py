@@ -38,6 +38,8 @@ def is_echo(heard: str, said: str) -> bool:
     h, s = _words(heard), _words(said)
     if not h or not s or " ".join(h) in _ANSWERS:
         return False
+    if said.rstrip().endswith("?") and len(h) <= 4 and h[0] in _REPLY_START:
+        return False  # a short reply to Owen's own question ("Want me to open it?" -> "Open it.")
     if len(h) <= 3:                                  # a short fragment: must appear in order in what Owen said
         n = len(h)
         return any(s[i:i + n] == h for i in range(len(s) - n + 1))
@@ -46,6 +48,10 @@ def is_echo(heard: str, said: str) -> bool:
 
 
 # Words a sentence doesn't end on: if the transcript stops here the user was only pausing to think.
+# First words of a short reply to one of Owen's questions (commands / answers, not Owen's own phrasing).
+_REPLY_START = {"open", "play", "close", "send", "do", "show", "read", "click", "search", "go", "start", "stop",
+                "yes", "yeah", "yep", "no", "nope", "please", "sure", "ok", "okay", "the", "that", "this", "both",
+                "first", "second", "third", "last", "next", "just", "pause", "skip", "save", "delete", "reply"}
 _DANGLING = {"and", "or", "but", "so", "to", "the", "a", "an", "of", "for", "with", "in", "on", "at", "my", "your",
              "then", "also", "um", "uh", "er", "like", "because", "if", "that", "from", "into", "about",
              "open", "play", "search", "find", "send", "tell", "is", "are"}
@@ -119,8 +125,11 @@ def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, s
 
 
 # Primes Whisper with the words the user actually says, so names and app titles come out right.
-BASE_PROMPT = ("Owen, open YouTube. Play a song on Spotify. Open Telegram and Chrome. Scroll down. Volume up. "
-               "Open VS Code. Search for it. Click on that. Send an email.")
+BASE_PROMPT = ("Owen, open YouTube. Play a song on Spotify. Open Telegram and Chrome. Open my Saved Messages. "
+               "Scroll down. Volume up. Open VS Code. Search for it. Click on that. Send an email.")
+# Words Whisper is nudged toward (hotwords) on top of the prompt.
+BASE_HOTWORDS = ["Owen", "Telegram", "Saved Messages", "YouTube", "Chrome", "Spotify"]
+GPU_MODEL, CPU_MODEL = "large-v3-turbo", "small.en"  # stt_model: auto -> best model the hardware can run
 
 
 def build_prompt(extra: str | list[str] | None = None) -> str:
@@ -135,16 +144,22 @@ class STT:
         from faster_whisper import WhisperModel
         self.beam_size = max(1, int(beam_size))
         self.prompt = build_prompt(vocabulary)
+        extra = vocabulary if isinstance(vocabulary, list) else [w.strip() for w in (vocabulary or "").split(",")]
+        self.hotwords = ", ".join(dict.fromkeys(BASE_HOTWORDS + [str(w) for w in extra if w]))
         self.model = None
         if device in ("auto", "cuda"):
-            try:
-                self.model = WhisperModel(model, device="cuda", compute_type="float16")
-                self._warmup()
-                log.info("whisper %s on GPU", model)
-            except Exception as e:  # noqa: BLE001 - CUDA/cuDNN missing -> CPU
-                log.warning("GPU whisper unavailable (%s); using CPU", type(e).__name__)
-                self.model = None
+            gpu_models = [GPU_MODEL, CPU_MODEL] if model == "auto" else [model]
+            for name in gpu_models:
+                try:
+                    self.model = WhisperModel(name, device="cuda", compute_type="float16")
+                    self._warmup()
+                    log.info("whisper %s on GPU", name)
+                    break
+                except Exception as e:  # noqa: BLE001 - CUDA missing / download failed -> next option
+                    log.warning("GPU whisper %s unavailable (%s)", name, type(e).__name__)
+                    self.model = None
         if self.model is None:
+            model = CPU_MODEL if model == "auto" else model
             self.model = WhisperModel(model, device="cpu", compute_type="int8")
             log.info("whisper %s on CPU int8", model)
 
@@ -157,7 +172,7 @@ class STT:
                   vad_parameters={"min_silence_duration_ms": 700, "speech_pad_ms": 300},
                   condition_on_previous_text=False, initial_prompt=self.prompt)
         try:  # bias Whisper toward the name so "Owen" isn't heard as "Omen" / "I win"
-            segs, _ = self.model.transcribe(audio, hotwords="Owen", **kw)
+            segs, _ = self.model.transcribe(audio, hotwords=self.hotwords, **kw)
         except TypeError:  # older faster-whisper without hotwords
             segs, _ = self.model.transcribe(audio, **kw)
         text = " ".join(s.text.strip() for s in segs).strip()

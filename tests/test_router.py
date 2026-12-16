@@ -39,6 +39,8 @@ def test_fast_path_matches(text: str, expected: Match) -> None:
     "open the file I edited yesterday",     # needs search -> agent
     "write an email to my boss",            # no rule
     "what is the capital of France",
+    "open my",                              # cut off -> agent / keep listening, never MyASUS
+    "open it",                              # follow-up -> agent uses context
 ])
 def test_agent_cases_are_not_matched(text: str) -> None:
     assert Router().match(text) is None

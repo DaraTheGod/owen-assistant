@@ -55,7 +55,7 @@ voice:
   attentive_seconds: 90             # after a chat, command-like speech works without "Owen" this long
   input_device: null      # null = Windows default microphone (or a device name/number)
   output_device: null     # null = Windows default speakers
-  stt_model: small.en
+  stt_model: auto         # auto = large-v3-turbo on an NVIDIA GPU (one-time ~1.6 GB download), else small.en
   stt_device: auto        # auto = try NVIDIA GPU, fall back to CPU
   silence_seconds: 1.3    # stop recording after this much quiet (more if you've only said a word or two)
   stt_beam_size: 5        # 1 = fastest, 5 = more accurate English

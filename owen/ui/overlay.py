@@ -118,6 +118,21 @@ class Overlay(QWidget):
             return 0.1 + 0.15 * self.level, 0.12
         return 0.08, 0.1
 
+    def _shimmer(self, p: QPainter, w: float, h: float, t: float,
+                 thick: float, amp: float, speed: float) -> None:
+        """A faint light that glides slowly around the inner edge."""
+        ang = (-t * SHIMMER_SPEED) % 360.0
+        g = QConicalGradient(QPointF(w / 2, h / 2), ang)
+        peak = QColor(255, 255, 255)
+        peak.setAlphaF(SHIMMER_ALPHA * self.opacity)
+        clear = QColor(255, 255, 255, 0)
+        for stop, c in ((0.0, peak), (0.07, clear), (0.93, clear), (1.0, peak)):
+            g.setColorAt(stop, c)
+        m = LAYERS[-1][0] * 1.2
+        depth = lambda s: thick * m * (1.0 + amp * _ripple(s, t, speed))  # noqa: E731
+        p.setBrush(QBrush(g))
+        p.drawPath(_frame_path(w, h, depth, max_depth=thick * m * (1.0 + amp)))
+
     def paintEvent(self, _event) -> None:  # noqa: ANN001, N802
         if self.opacity <= 0.0:
             return
@@ -141,17 +156,19 @@ class Overlay(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.scale(sc, sc)
+        breath = 0.9 + 0.1 * math.sin(t * 1.3)     # gentle brightness pulse
         # Soft glow: several layers, wide and faint to thin and bright.
         for depth_mul, alpha in LAYERS:
             depth = lambda s, m=depth_mul: thick * m * (1.0 + amp * _ripple(s, t, speed))  # noqa: E731
             path = _frame_path(w, h, depth, max_depth=thick * depth_mul * (1.0 + amp))
-            al = max(0.0, min(1.0, alpha * self.opacity * 1.6))
+            al = max(0.0, min(1.0, alpha * self.opacity * 1.6 * breath))
             for stop, c in ((0.0, a), (0.25, b), (0.5, a), (0.75, b), (1.0, a)):
                 col = QColor(c)
                 col.setAlphaF(al)
                 grad.setColorAt(stop, col)
             p.setBrush(QBrush(grad))
             p.drawPath(path)
+        self._shimmer(p, w, h, t, thick, amp, speed)
         p.end()
         out = QPainter(self)
         out.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -162,6 +179,8 @@ class Overlay(QWidget):
 INNER_RADIUS = 36.0   # px: rounded inner corners of the glow
 RENDER_SCALE = 0.5    # glow buffer resolution vs screen
 SAMPLES = 180         # points around the inner edge
+SHIMMER_SPEED = 35.0  # degrees/s the travelling highlight moves
+SHIMMER_ALPHA = 0.28  # its peak brightness (keep subtle)
 # Many thin, faint layers stacked = smooth soft falloff (wide/faint -> thin/bright).
 LAYERS = tuple((2.2 * (1 - i / 12) ** 1.6 + 0.35, 0.05 + 0.02 * i) for i in range(12))
 

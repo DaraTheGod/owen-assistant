@@ -29,7 +29,8 @@ class Match:
 def clean(text: str) -> str:
     t = text.lower().strip()
     t = re.sub(r"[.!?,]+$", "", t)
-    t = re.sub(r"^(hey |ok |okay )?owen[, ]*", "", t)
+    t = re.sub(r"^[\s,.!?]*((hey|hi|ok|okay)[\s,.!?]+)?owen[\s,.!?]*", "", t)
+    t = re.sub(r"[.!?]+\s+", " ", t)
     t = re.sub(r"^(can you |could you |would you |will you |please )+", "", t)
     t = re.sub(r"( for me)?( please)?$", "", t)
     return t.strip()

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import re
 import threading
 
 from typing import Callable
@@ -20,6 +21,15 @@ from owen.memory.store import MemoryStore
 from owen.skills.base import ToolRegistry
 
 log = logging.getLogger("owen.app")
+
+
+_WAKE_RE = re.compile(r"^[\W]*(?:(?:hey|hi|ok|okay|a)\W+)?(?:owen|owan|owin|oen|o'?wen)s?\b\W*", re.I)
+
+
+def split_wake(text: str) -> str | None:
+    """'Hey Owen, open YouTube.' -> 'open YouTube.'; 'Owen.' -> ''; no wake phrase -> None."""
+    m = _WAKE_RE.match(text or "")
+    return text[m.end():].strip() if m else None
 
 
 def greeting(title: str = "") -> str:
@@ -231,15 +241,45 @@ class Owen:
         self.mic = Mic(v.get("input_device"))
         self.mic.start()
 
-    async def conversation(self) -> None:
-        """One wake: listen, answer, then keep listening for follow-ups without the wake word."""
+    def _spoken_wake(self) -> str | None:
+        """Blocking fallback when there is no wake model: Whisper listens for 'Owen ...'.
+        Returns the words after the wake phrase ('' = just woken), or None when stopping."""
+        from owen.voice.stt import record_utterance
+        v = self.vcfg
+        while not self.stopping.is_set():
+            if self.ptt.is_set():
+                self.ptt.clear()
+                return ""
+            if self.mic_muted.is_set():
+                self.mic.read(timeout=0.2)
+                continue
+            audio = record_utterance(
+                self.mic, silence_s=0.8, max_s=8, start_timeout_s=2, min_rms=v.get("min_speech_rms", 0.015),
+                cancel=lambda: self.ptt.is_set() or self.stopping.is_set() or self.mic_muted.is_set())
+            if audio is None:
+                continue
+            text = self.stt.transcribe(audio)
+            rest = split_wake(text)
+            log.debug("idle heard: %r -> %r", text, rest)
+            if rest is not None:
+                return rest
+        return None
+
+    async def conversation(self, first: str = "") -> None:
+        """One wake: listen, answer, then keep listening for follow-ups without the wake word.
+        `first` is a command already spoken together with the wake phrase."""
         from owen.voice.audio import beep
         v = self.vcfg
-        await asyncio.to_thread(beep, "wake", v.get("output_device"))
+        if not first:
+            await asyncio.to_thread(beep, "wake", v.get("output_device"))
         self.mic.clear()
         timeout = v.get("start_timeout_seconds", 5)
         while not self.stopping.is_set():
-            text = await self.listen(start_timeout=timeout)
+            if first:
+                text, first = first, ""
+                self.bus.set(State.THINKING)
+            else:
+                text = await self.listen(start_timeout=timeout)
             if not text:
                 break
             log.info("heard: %s", text)
@@ -267,14 +307,21 @@ class Owen:
             self.bus.set(State.IDLE)
         self.start_hotkey()
         if self.wake is None:
-            self.bus.notify(f"No wake word model yet - press {self.vcfg.get('ptt_hotkey', 'ctrl+alt+o')} to talk.")
+            self.bus.notify("No wake word model yet - say \"Owen, ...\" or press "
+                            f"{self.vcfg.get('ptt_hotkey', 'ctrl+alt+o')} to talk.")
         log.info("listening for wake word / push-to-talk")
         try:
             while not self.stopping.is_set():
-                if not await asyncio.to_thread(self._wait_for_wake):
+                first = ""
+                if self.wake is None and self.vcfg.get("spoken_wake_fallback", True):
+                    got = await asyncio.to_thread(self._spoken_wake)
+                    if got is None:
+                        break
+                    first = got
+                elif not await asyncio.to_thread(self._wait_for_wake):
                     break
                 try:
-                    await self.conversation()
+                    await self.conversation(first)
                 except Exception:  # noqa: BLE001
                     log.exception("conversation failed")
                     self.bus.set(State.ERROR)

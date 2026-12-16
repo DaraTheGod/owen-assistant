@@ -135,6 +135,23 @@ def search_and_launch(name: str) -> None:
     _input.tap("enter")
 
 
+def open_installed_app(name: str) -> str | None:
+    """Launch an installed app whose Start-menu name is exactly `name` (e.g. a YouTube app or PWA).
+    Returns the app's name, or None if there isn't one. Exact match only, so 'google' never opens Chrome."""
+    want = norm(name)
+    if not want:
+        return None
+    for label, path in start_menu_shortcuts().items():
+        if norm(label) == want:
+            os.startfile(str(path))
+            return label
+    for label, app_id in start_apps().items():
+        if norm(label) == want:
+            subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app_id}"])
+            return label
+    return None
+
+
 def open_app(name: str) -> str:
     key = name.strip().lower()
     if key in ALIASES:

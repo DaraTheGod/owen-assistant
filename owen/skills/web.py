@@ -29,8 +29,17 @@ def http_get(url: str, timeout: float = 10) -> str:
         return r.read().decode("utf-8", errors="replace")
 
 
-def open_website(site: str) -> str:
+def open_website(site: str, prefer_app: bool = True) -> str:
     key = site.strip().lower()
+    if prefer_app and key in SITES:  # "open youtube" -> the YouTube app if it's installed
+        from owen.skills.system import open_installed_app
+        try:
+            app = open_installed_app(key)
+        except Exception:
+            log.exception("app lookup failed for %s", key)
+            app = None
+        if app:
+            return f"Opening {app}."
     url = SITES.get(key)
     if not url:
         if re.match(r"^https?://", key):

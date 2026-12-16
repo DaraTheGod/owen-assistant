@@ -25,7 +25,8 @@ def is_hallucination(text: str) -> bool:
 
 
 def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, start_timeout_s: float = 5.0,
-                     min_rms: float = 0.015, on_level: Callable[[float], None] | None = None) -> np.ndarray | None:
+                     min_rms: float = 0.015, on_level: Callable[[float], None] | None = None,
+                     cancel: Callable[[], bool] | None = None) -> np.ndarray | None:
     """Blocking. Waits up to start_timeout_s for speech, then records until silence_s of quiet or max_s.
     Returns float32 audio, or None if nobody spoke."""
     frame_s = FRAME / RATE
@@ -35,6 +36,8 @@ def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, s
     t0 = time.monotonic()
     preroll: list[np.ndarray] = []
     while True:
+        if cancel and cancel():
+            return None
         f = mic.read(timeout=0.5)
         now = time.monotonic() - t0
         if f is None:

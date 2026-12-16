@@ -101,6 +101,14 @@ def run_gui(cfg: dict) -> int:
     worker = threading.Thread(target=lambda: asyncio.run(owen.run_voice()), name="owen-loop", daemon=True)
     worker.start()
     app.aboutToQuit.connect(owen.stop)
+    # Ctrl+C in the terminal: Qt blocks Python's signal handling unless the interpreter gets a turn.
+    import signal
+
+    from PySide6.QtCore import QTimer
+    signal.signal(signal.SIGINT, lambda *_: on_quit())
+    tick = QTimer()
+    tick.timeout.connect(lambda: None)
+    tick.start(250)
     code = app.exec()
     worker.join(timeout=3)
     return code

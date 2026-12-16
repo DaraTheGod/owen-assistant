@@ -45,7 +45,7 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc.
 
 ## Git
 - Pushed up to: **c739ff3** (Phase 7).
-- Local, not pushed: ebb6b9a, 80529a2, 5cc28f6, eac96ef, b12c614, plus the commit adding these tracking docs.
+- Local, not pushed: ebb6b9a, 80529a2, 5cc28f6, eac96ef, b12c614, 88d8264 (tracking docs).
 
 ## Known issues / notes
 - Wake word model `models/hey_owen.onnx` is custom; spoken "Owen, ..." and Ctrl+Alt+O are fallbacks.

@@ -298,9 +298,24 @@ class Owen:
         self.bus.level(0.0)
         if audio is None:
             return ""
+        text = await asyncio.to_thread(self.stt.transcribe, audio)
+        # Don't rush: if the sentence stops on "and" / "the" / "um", the user is still thinking - keep listening.
+        from owen.voice.stt import looks_unfinished
+        for _ in range(int(v.get("max_continuations", 2))):
+            if not looks_unfinished(text):
+                break
+            more = await asyncio.to_thread(
+                self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 20),
+                start_timeout_s=float(v.get("continue_wait_seconds", 2.5)), min_rms=v.get("min_speech_rms", 0.01))
+            if more is None:
+                break
+            import numpy as np
+            audio = np.concatenate([audio, np.zeros(1600, dtype=audio.dtype), more])
+            text = await asyncio.to_thread(self.stt.transcribe, audio)
+        self.bus.level(0.0)
         if state == State.LISTENING:
             self.bus.set(State.THINKING)
-        return self._drop_echo(await asyncio.to_thread(self.stt.transcribe, audio))
+        return self._drop_echo(text)
 
     def _drop_echo(self, text: str) -> str:
         """Ignore speech that is only Owen's own last reply picked up by the mic."""
@@ -369,7 +384,8 @@ class Owen:
         self.tts = TTS(v.get("tts_voice", "en-GB-RyanNeural"), v.get("tts_rate", "+0%"),
                        v.get("output_device"), on_level=self.bus.level)
         await asyncio.to_thread(self.load_wake)
-        self.stt = await asyncio.to_thread(STT, v.get("stt_model", "small.en"), v.get("stt_device", "auto"))
+        self.stt = await asyncio.to_thread(STT, v.get("stt_model", "small.en"), v.get("stt_device", "auto"),
+                                        int(v.get("stt_beam_size", 5)), v.get("stt_vocabulary"))
         self.mic = Mic(v.get("input_device"))
         self.mic.start()
 

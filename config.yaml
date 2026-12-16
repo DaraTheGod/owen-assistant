@@ -57,7 +57,11 @@ voice:
   output_device: null     # null = Windows default speakers
   stt_model: small.en
   stt_device: auto        # auto = try NVIDIA GPU, fall back to CPU
-  silence_seconds: 1.0    # stop recording after this much quiet
+  silence_seconds: 1.3    # stop recording after this much quiet (more if you've only said a word or two)
+  stt_beam_size: 5        # 1 = fastest, 5 = more accurate English
+  stt_vocabulary: []      # extra names Owen should hear right, e.g. [Dara, Canva, Figma]
+  max_continuations: 2    # keep listening when you stop on "and..." / "the..." / "um..."
+  continue_wait_seconds: 2.5
   max_record_seconds: 20
   start_timeout_seconds: 5
   follow_up_seconds: 8    # after replying, keep listening this long without the wake word

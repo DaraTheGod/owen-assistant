@@ -45,15 +45,43 @@ def is_echo(heard: str, said: str) -> bool:
     return sum(w in said_set for w in h) / len(h) >= 0.75
 
 
+# Words a sentence doesn't end on: if the transcript stops here the user was only pausing to think.
+_DANGLING = {"and", "or", "but", "so", "to", "the", "a", "an", "of", "for", "with", "in", "on", "at", "my", "your",
+             "then", "also", "um", "uh", "er", "like", "because", "if", "that", "from", "into", "about",
+             "open", "play", "search", "find", "send", "tell", "is", "are"}
+
+
+def looks_unfinished(text: str) -> bool:
+    """True if the transcript seems cut off mid-sentence ("open the", "play some songs by and")."""
+    t = text.strip().lower()
+    if not t:
+        return False
+    if t.endswith(("...", "\u2026", ",", "-")):
+        return True
+    w = _words(t)
+    return bool(w) and w[-1] in _DANGLING
+
+
+def patience(spoken_s: float, silence_s: float) -> float:
+    """Quiet needed to end the turn. Short starts ("open...") get extra time: people pause to think."""
+    if spoken_s < 1.2:
+        return silence_s + 0.5
+    if spoken_s < 2.5:
+        return silence_s + 0.25
+    return silence_s
+
+
 def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, start_timeout_s: float = 5.0,
                      min_rms: float = 0.015, on_level: Callable[[float], None] | None = None,
-                     cancel: Callable[[], bool] | None = None) -> np.ndarray | None:
-    """Blocking. Waits up to start_timeout_s for speech, then records until silence_s of quiet or max_s.
-    Returns float32 audio, or None if nobody spoke."""
+                     cancel: Callable[[], bool] | None = None, end_ratio: float = 0.6) -> np.ndarray | None:
+    """Blocking. Waits up to start_timeout_s for speech, then records until the user has been quiet long enough
+    (see patience) or max_s. Soft trailing words still count as sound (end threshold = min_rms * end_ratio), so
+    the end of a sentence isn't clipped. Returns float32 audio, or None if nobody spoke."""
     frame_s = FRAME / RATE
     frames: list[np.ndarray] = []
     started = False
     quiet = 0.0
+    voiced = 0.0
     t0 = time.monotonic()
     preroll: list[np.ndarray] = []
     while True:
@@ -71,23 +99,42 @@ def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, s
         if not started:
             preroll = (preroll + [f])[-4:]  # keep ~320 ms before speech onset
             if level >= min_rms:
-                started, frames = True, list(preroll)
+                started, frames, voiced = True, list(preroll), frame_s
             elif now > start_timeout_s:
                 return None
             continue
         frames.append(f)
-        quiet = quiet + frame_s if level < min_rms else 0.0
-        if quiet >= silence_s or len(frames) * frame_s >= max_s:
+        if level < min_rms * end_ratio:
+            quiet += frame_s
+        else:
+            quiet = 0.0
+            if level >= min_rms:
+                voiced += frame_s
+        if quiet >= patience(voiced, silence_s) or len(frames) * frame_s >= max_s:
             break
     if on_level:
         on_level(0.0)
     audio = np.concatenate(frames).astype(np.float32) / 32768.0
-    return audio if len(frames) * frame_s > silence_s + 0.25 else None
+    return audio if voiced >= 0.12 else None
+
+
+# Primes Whisper with the words the user actually says, so names and app titles come out right.
+BASE_PROMPT = ("Owen, open YouTube. Play a song on Spotify. Open Telegram and Chrome. Scroll down. Volume up. "
+               "Open VS Code. Search for it. Click on that. Send an email.")
+
+
+def build_prompt(extra: str | list[str] | None = None) -> str:
+    if isinstance(extra, list):
+        extra = ", ".join(str(x) for x in extra if x)
+    return f"{BASE_PROMPT} {extra.strip()}." if extra and extra.strip() else BASE_PROMPT
 
 
 class STT:
-    def __init__(self, model: str = "small.en", device: str = "auto") -> None:
+    def __init__(self, model: str = "small.en", device: str = "auto", beam_size: int = 5,
+                 vocabulary: str | list[str] | None = None) -> None:
         from faster_whisper import WhisperModel
+        self.beam_size = max(1, int(beam_size))
+        self.prompt = build_prompt(vocabulary)
         self.model = None
         if device in ("auto", "cuda"):
             try:
@@ -106,11 +153,12 @@ class STT:
         list(segs)
 
     def transcribe(self, audio: np.ndarray) -> str:
+        kw = dict(language="en", beam_size=self.beam_size, vad_filter=True,
+                  vad_parameters={"min_silence_duration_ms": 700, "speech_pad_ms": 300},
+                  condition_on_previous_text=False, initial_prompt=self.prompt)
         try:  # bias Whisper toward the name so "Owen" isn't heard as "Omen" / "I win"
-            segs, _ = self.model.transcribe(audio, language="en", beam_size=1, vad_filter=True,
-                                            condition_on_previous_text=False, hotwords="Owen")
+            segs, _ = self.model.transcribe(audio, hotwords="Owen", **kw)
         except TypeError:  # older faster-whisper without hotwords
-            segs, _ = self.model.transcribe(audio, language="en", beam_size=1, vad_filter=True,
-                                            condition_on_previous_text=False)
+            segs, _ = self.model.transcribe(audio, **kw)
         text = " ".join(s.text.strip() for s in segs).strip()
         return "" if is_hallucination(text) else text

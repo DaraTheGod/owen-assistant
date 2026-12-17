@@ -28,3 +28,28 @@ def test_other_tools_are_spoken():
 
 def test_custom_silent_set():
     assert quiet_ack("weather", "Sunny.", [("weather", {})], {"weather"})
+
+
+def test_a_reply_that_wants_something_is_never_just_a_beep():
+    """From the real log: Owen asked which video to open and the user only heard a chime."""
+    said = "I've searched YouTube for Cambodia \u2014 tell me which video title you want and I'll open it."
+    assert not quiet_ack("Searching Cambodia.", said, [("open_website", {})])
+    assert not quiet_ack("open youtube", "Want a song? Opening YouTube.", [("open_website", {})])
+
+
+async def test_an_empty_answer_is_never_reported_as_done(tmp_path):
+    from owen.llm.agent import Agent
+    from owen.memory.store import MemoryStore
+    from owen.skills.base import ToolRegistry
+    from tests.conftest import FakeLLM, reply
+
+    def agent(name, *replies):
+        return Agent(FakeLLM(*replies), ToolRegistry(), MemoryStore(tmp_path / name), {})
+    assert await agent("a.db", reply(""), reply("Here is a plan.")).respond("help me prepare") == "Here is a plan."
+    assert "Done" not in await agent("b.db", reply(""), reply("")).respond("help me prepare")
+
+
+def test_old_reply_limit_in_an_installed_config_is_raised():
+    from owen.core.config import upgrade
+    assert upgrade({"llm": {"max_tokens": 400}})["llm"]["max_tokens"] == 2000
+    assert upgrade({"llm": {"max_tokens": 900}})["llm"]["max_tokens"] == 900

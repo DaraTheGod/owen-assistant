@@ -26,7 +26,7 @@ llm:
     - z-ai/glm-5.3-flash
     # - ollama:llama3.2           # uncomment if you run Ollama locally
   timeout_seconds: 30
-  max_tokens: 400
+  max_tokens: 2000        # room for thinking plus the answer; too little cuts replies off
   temperature: 0.6
   monthly_budget_usd: 5
   budget_warn_at: 0.8

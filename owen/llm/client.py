@@ -162,7 +162,7 @@ class LLMClient:
             provider, model = self._split(spec)
             kwargs: dict[str, Any] = dict(
                 model=model, messages=messages,
-                max_tokens=self.cfg.get("max_tokens", 400),
+                max_tokens=self.cfg.get("max_tokens", 2000),
                 temperature=self.cfg.get("temperature", 0.6),
             )
             kwargs.update(ROUTE_OPTIONS.get(route, {}))

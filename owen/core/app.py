@@ -111,13 +111,14 @@ _TROUBLE_RE = re.compile(
 def quiet_ack(text: str, reply: str, tools_run: list[tuple[str, dict]],
               silent: frozenset[str] | set[str] = SILENT_TOOLS) -> bool:
     """True when a chime is enough: a simple action that worked, and you didn't ask a question.
-    Errors, questions back, and answers to your questions are always spoken."""
+    Errors, questions back, and answers to your questions are always spoken, and so is any longer reply:
+    it says more than "done" (2026-12-17: "... tell me which video you want" was only a beep)."""
     if not tools_run or any(name not in silent for name, _ in tools_run):
         return False
     words = re.findall(r"[\w']+", strip_greeting(text).lower())
     if not words or words[0] in _QUESTION_START or text.rstrip().endswith("?"):
         return False
-    return not (reply.rstrip().endswith("?") or _TROUBLE_RE.search(reply))
+    return not ("?" in reply or len(reply.split()) > 10 or _TROUBLE_RE.search(reply))
 
 
 def looks_like_command(text: str, router: Router | None = None) -> bool:

@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **349 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-17 · Tests: **352 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -41,9 +41,11 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02 and the reading commit.
+- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5 and the conversation commit.
 
 ## Known issues / notes
+- 2026-12-17, from the user's real log: (1) the installed Owen was still the 09:05 build, so none of the later fixes were in use; (2) a question from Owen ("tell me which video...") was only a beep: replies over 10 words or with a question are now always spoken; (3) `llm.max_tokens: 400` cut answers off or left them empty, and empty was reported as "Done.": now 2000 (old configs are moved forward), an empty answer is retried once, then admitted.
+- Conversation: Owen does every part of a request, asks first when it is vague, offers one specific next step after reading/finding, and "something else" excludes what he already gave. Live-tested as typed conversations (`research`, `ask_document` real; laptop actions stubbed), not by voice.
 - Reading (2026-12-17): `_reader.py` takes the whole text of the page/document in front through UI Automation (not a screenshot); passwords and keys are hidden. The operator has `read_page` and goes on over next pages/links. `summarize_document` with no source used to read only Owen's own browser or 40 visible names. Live: 65,201-character article in 1 s, summary in 3 s; two articles read and compared in 11-24 s.
 - Web search: DuckDuckGo now answers with a robot check, so `look_up` had stopped working. Search goes through OpenRouter's web plugin (parallel engine, ~$0.001 per search); DuckDuckGo is only the fallback. New `research` tool: 4 searches, up to 8 pages read, one summary (~10 s, about 1 cent).
 - Not tested for reading: Word, PDF viewer, Telegram. Apps that expose no text fall back to the picture plus scrolling. Text over 200,000 characters is cut.

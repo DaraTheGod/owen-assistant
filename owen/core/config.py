@@ -38,6 +38,7 @@ NEW_DEFAULTS: tuple[tuple[tuple[str, ...], Any, Any], ...] = (
     (("llm", "routes", "vision"), "qwen/qwen4-35b-a3b", "meta/muse-ember-1.1"),
     (("llm", "routes", "control"), "anthropic/claude-haiku-5.5", "meta/muse-ember-1.1"),
     (("voice", "silence_seconds"), 1.3, 1.0),
+    (("llm", "max_tokens"), 400, 2000),            # thinking used it up: answers were cut off or empty
 )
 
 

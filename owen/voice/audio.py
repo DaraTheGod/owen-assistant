@@ -79,7 +79,9 @@ class Mic:
     """Always-open 16 kHz mono int16 input stream; frames go into a queue. Can be muted."""
 
     def __init__(self, device: int | str | None = None) -> None:
-        self.q: queue.Queue[np.ndarray] = queue.Queue(maxsize=200)
+        self.q: queue.Queue[tuple[float, np.ndarray]] = queue.Queue(maxsize=200)      # (when it was heard, frame)
+        self.cleaner: Callable[[np.ndarray, float], np.ndarray] | None = None         # takes out what the laptop plays
+        self._clock = 0.0
         self.on_frame: Callable[[np.ndarray, float], None] | None = None   # (frame, time heard) while muted
         self.muted = threading.Event()
         self._room: deque[float] = deque(maxlen=50)     # how loud the last 4 seconds were
@@ -88,12 +90,15 @@ class Mic:
                                       blocksize=FRAME, device=device, callback=self._cb)
 
     def _cb(self, indata, frames, time_info, status) -> None:  # noqa: ANN001 - sounddevice signature
+        heard = time.perf_counter() - frames / RATE
+        self._clock += frames / RATE              # sound cards count more evenly than Windows calls back
+        self._clock = heard if abs(heard - self._clock) > 0.05 else self._clock + 0.01 * (heard - self._clock)
         if self.muted.is_set():
             if self.on_frame is not None:         # Owen is talking: someone may be talking over him
-                self.on_frame(indata[:, 0].copy(), time.perf_counter() - frames / RATE)
+                self.on_frame(indata[:, 0].copy(), heard)
             return
         try:
-            self.q.put_nowait(indata[:, 0].copy())
+            self.q.put_nowait((self._clock, indata[:, 0].copy()))
         except queue.Full:
             pass
 
@@ -116,15 +121,21 @@ class Mic:
         pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
         for i in range(0, len(pcm) - FRAME + 1, FRAME):
             try:
-                self.q.put_nowait(pcm[i:i + FRAME])
+                self.q.put_nowait((0.0, pcm[i:i + FRAME]))
             except queue.Full:
                 return
 
     def read(self, timeout: float = 0.5) -> np.ndarray | None:
         try:
-            f = self.q.get(timeout=timeout)
+            heard, f = self.q.get(timeout=timeout)
         except queue.Empty:
             return None
+        if self.cleaner and heard:
+            try:
+                f = self.cleaner(f, heard)
+            except Exception:  # noqa: BLE001 - hearing goes on without it
+                log.exception("cleaning the microphone")
+                self.cleaner = None
         self._room.append(rms(f))
         return f
 

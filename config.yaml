@@ -64,6 +64,7 @@ voice:
   output_device: null     # null = Windows default speakers
   cloud_ears: true        # send your recorded command to the 'ears' model for better understanding; false = laptop only
   barge_in: true          # talk over Owen to stop him
+  remove_own_sound: true  # take music and videos playing on this laptop out of the microphone, so you are heard over them
   pause_media: true       # pause music and videos while you talk to Owen, and go on afterwards
   stt_model: auto         # auto = large-v3-turbo on an NVIDIA GPU (one-time ~1.6 GB download), else small.en
   stt_device: auto        # auto = try NVIDIA GPU, fall back to CPU

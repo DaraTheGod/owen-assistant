@@ -61,7 +61,7 @@ Don't upgrade pip. Don't read or print `.env`. Stop only processes you started.
   conversation loop uses the mic and the voice (`attention` = news or a question waits). `_walk.py` = the research window.
 - Whole goals: `do_task` (`planner.py`) runs the harness in `_worker.py`: facts -> plan -> tools -> check -> finish. `files.py` = file tools.
 - Voice: `stt.py` local Whisper (instant fixed commands, wake) → `ears.py` cloud model hears the audio + situation; `aec.py` lets the
-  user interrupt; `tts.py` speaks sentence by sentence. Ctrl+Alt+O stops speech or the current task.
+  user interrupt; `loopback.py` takes music/videos playing here out of the mic; no heavy imports (scipy) on the way to the first word; `tts.py` speaks sentence by sentence. Ctrl+Alt+O stops speech or the current task.
 - The user: `memory/profile.py` reads `PROFILE.md` (private: git-ignored, never in the build). Spoken fixed lines live in `core/phrases.py`,
   several wordings each; `skills/_mouse.py` puts the mouse aside after a click.
 - Packaging: `packaging/owen.spec` (PyInstaller) + `packaging/owen.iss` (Inno Setup).

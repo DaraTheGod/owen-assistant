@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-18 · Tests: **479 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-18 · Tests: **485 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -67,6 +67,13 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 - **Soft voice:** the loudness limit goes down in a quiet room (`Mic.threshold`), never above `min_speech_rms`.
 - **Room talk:** when the two ears share no word, the model is asked whether it was for Owen at all (`_nonsense`).
 - Not tested: the time of a real boot; the user's voice.
+
+## Hearing over the laptop's own sound (2026-12-18)
+- `owen/voice/loopback.py`: records what Windows plays (WASAPI loopback through comtypes/pycaw, no new package), learns how it comes back into the
+  microphone, subtracts it and turns down what is left. Every mic frame passes it (`Mic.cleaner`). Off: `voice.remove_own_sound: false`.
+- Measured on a recording from this laptop with four-voice commands mixed in: whole sentences understood with a video at the user's loudness
+  13 -> 17 of 18, half as loud 15 -> 18, more than twice as loud 9 -> 13. 13 dB less video, 1.2 ms of work per 80 ms.
+- Over media the name is still needed ("Owen, next song"). Not tested: the user's own voice over loud music.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

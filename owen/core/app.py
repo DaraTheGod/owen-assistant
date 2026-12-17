@@ -711,6 +711,14 @@ class Owen:
                        v.get("output_device"), on_level=self.bus.level, store=DATA / "voice")
         self.mic = Mic(v.get("input_device"))
         self.mic.start()
+        if v.get("remove_own_sound", True):
+            try:
+                from owen.voice.loopback import Cleaner, Loopback
+                self._loopback = Loopback()
+                self.mic.cleaner = Cleaner(self._loopback.played).clean
+                self._loopback.start()
+            except Exception:  # noqa: BLE001 - a nicety
+                log.exception("the laptop's own sound stays in the microphone")
 
         def failed(e: Exception) -> None:
             self.bus.set(State.ERROR)
@@ -1103,4 +1111,6 @@ class Owen:
             if self.hotkey:
                 self.hotkey.stop()
             self.mic.stop()
+            if loop := getattr(self, "_loopback", None):
+                loop.stop()
             self.memory.close()

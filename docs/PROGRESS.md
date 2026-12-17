@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **338 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-17 · Tests: **339 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -41,11 +41,12 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **241bf20**. Local, not pushed: f954cc8, 4ff66bf, 5be0ab3, and the covered-click/full-control commit.
+- Pushed up to: **db49a0d**. Local, not pushed: the File Explorer rename commit.
 
 ## Known issues / notes
+- Coding tools on this laptop (checked 2026-12-17): VS Code's `code` and `claude` are installed but not on PATH, and `coding.project_dirs` is empty, so open_project / code_task can't find them or projects in D:\Dara yet. Not fixed; offered to the user.
 - 2026-12-17: the NEXUS Island widget (always on top, top centre) lay over YouTube's search box and took Owen's clicks. Every operator click now checks which window would receive it (`_input.clear_point`), uses an uncovered spot of the control, or focuses/presses the control directly.
-- Operator, live: renaming a file in File Explorer asked for a "yes" before Enter, and that run was declined, so a finished rename is not tested. "Go back" on YouTube worked but took 17 s.
+- Operator, live: renaming a file in File Explorer works and no longer asks for a "yes" (Enter after typed text still asks in every other app). "Go back" on YouTube worked but took 17 s.
 - Talking over Owen (`owen/voice/aec.py`): echo canceller + detector. Tested with simulated voices and the laptop's real echo; needs the user's own voice. `voice.barge_in: false` turns it off. Confirm questions can't be interrupted; their yes/no uses local Whisper only.
 - Accepted commands, and for 90 s after talking other sentences, are sent as audio to the ears model (`voice.cloud_ears: false` = laptop only).
 - Over the monthly budget, screen control and cloud ears stop; the cheap brain keeps answering.

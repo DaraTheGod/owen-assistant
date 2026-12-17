@@ -736,7 +736,8 @@ class Operator:
             return "Error: running commands in a terminal is not allowed here."
         what = f"pressed {'+'.join(keys)}"
         deletes = "delete" in keys and self.view.process == "explorer.exe"
-        sends = "enter" in keys and bool(self.draft) and self._sends("message")
+        # In File Explorer Enter only finishes a name; everywhere else typed text might be a message.
+        sends = "enter" in keys and bool(self.draft) and self.view.process != "explorer.exe"
         if not await self._allowed(a, f"Press {'+'.join(keys)} in {self.view.title[:50]}", deletes or sends,
                                    self.draft if sends else ""):
             return "DECLINED by the user."

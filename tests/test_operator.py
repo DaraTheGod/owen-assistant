@@ -313,3 +313,24 @@ def test_clear_point_moves_beside_the_widget(monkeypatch):
     spot, name = _input.clear_point(1, (933, 54), box)
     assert name == "Island" and spot and _input.window_at(*spot) == 1
     assert _input.clear_point(1, (933, 30), (900, 20, 960, 50)) == (None, "Island")
+
+
+async def test_enter_after_typing_a_file_name_needs_no_yes():
+    async def run(process):
+        asked, hands = [], FakeHands(edit("beta.txt", focused=True))
+
+        async def no(summary):
+            asked.append(summary)
+            return False
+        views = [view(edit("beta.txt", focused=True), title=str(i)) for i in range(5)]
+        for v in views:
+            v.process = process
+        llm = FakeLLM(call("type_text", {"n": 1, "text": "report.txt", "field": "other", "effect": "none"}),
+                      call("press_keys", {"keys": "enter", "effect": "none"}), finish(), finish())
+        o = op(llm, Screen(*views), hands)
+        o.ctx["confirm"] = no
+        await o.run()
+        return asked, ("press", "enter") in hands.log
+    assert await run("explorer.exe") == ([], True)
+    asked, pressed = await run("someapp.exe")          # unknown app: still asks
+    assert len(asked) == 1 and not pressed

@@ -1,6 +1,7 @@
 """Web: open sites, play on YouTube, weather (Open-Meteo, free, no key)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -203,14 +204,24 @@ def setup(context: dict) -> list[Tool]:
     def weather_tool(city: str = "") -> str:
         return weather(city, cfg.get("weather_city", ""), cfg.get("units", "metric"))
 
+    async def spotify_tool(query: str) -> str:
+        """Search, then really press play: showing the results is only half the job."""
+        out = await asyncio.to_thread(play_on_spotify, query)
+        if not query.strip() or not context.get("llm"):
+            return out
+        from owen.skills._operator import operate
+        await asyncio.sleep(2.0)
+        return await operate(context, f"Spotify is open on a search for '{query}'. Start playing the best match and "
+                                      "check that it is playing.")
+
     return [
         tool("open_website", "Open a website by name or URL (reuses an open window; new=true for a new tab).",
              {"site": {"type": "string"}, "new": {"type": "boolean"}})(open_website),
         tool("play_on_youtube", "Play the first YouTube video for a query, in the open YouTube tab "
              "(new=true for a new tab).",
              {"query": {"type": "string"}, "new": {"type": "boolean"}})(play_on_youtube),
-        tool("play_on_spotify", "Open Spotify on a search for a song, artist or playlist.",
-             {"query": {"type": "string"}})(play_on_spotify),
+        tool("play_on_spotify", "Find a song, artist or playlist in Spotify and play it.",
+             {"query": {"type": "string"}})(spotify_tool),
         tool("web_search", "Open a Google search in the browser for the user to look at.",
              {"query": {"type": "string"}})(web_search),
         tool("weather", "Current weather and today's forecast. city is optional (defaults to home).",

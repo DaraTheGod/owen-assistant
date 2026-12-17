@@ -71,7 +71,8 @@ async def test_sub_registry_excludes_nesting_tools(actions):
     await _ctx(llm, [])["tools"].get("plan_task").run({"goal": "x"})
     names = {s["function"]["name"] for s in llm.calls[1][2]}
     assert "open_app" in names and "send_message" in names
-    assert not names & {"plan_task", "computer_task", "escalate"}
+    assert not names & {"plan_task", "escalate"}
+    assert "computer_task" in names          # steps can work on the screen
 
 
 async def test_stuck_step_stops_plan(actions):

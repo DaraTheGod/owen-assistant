@@ -17,6 +17,11 @@ from owen.core.config import DATA
 log = logging.getLogger(__name__)
 
 
+# Used when config.yaml has no entry (an installed copy keeps its old config.yaml on upgrade).
+DEFAULT_ROUTES = {"control": "anthropic/claude-haiku-5.5"}      # sees the screen and picks the next action
+ROUTE_OPTIONS = {"control": {"max_tokens": 1200, "temperature": 0.2}}
+
+
 class BudgetExceeded(RuntimeError):
     pass
 
@@ -78,7 +83,7 @@ class LLMClient:
             return None
 
     def chain(self, route: str) -> list[str]:
-        first = self.cfg["routes"].get(route) or self.cfg["routes"]["fast"]
+        first = self.cfg["routes"].get(route) or DEFAULT_ROUTES.get(route) or self.cfg["routes"]["fast"]
         return [first] + [m for m in self.cfg.get("fallback", []) if m != first]
 
     # ---------- spending ----------
@@ -151,6 +156,7 @@ class LLMClient:
                 max_tokens=self.cfg.get("max_tokens", 400),
                 temperature=self.cfg.get("temperature", 0.6),
             )
+            kwargs.update(ROUTE_OPTIONS.get(route, {}))
             if tools:
                 kwargs["tools"] = tools
             if provider == "openrouter":

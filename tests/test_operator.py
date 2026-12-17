@@ -1,0 +1,233 @@
+"""The look-act-check loop (owen/skills/_operator.py) with a fake screen, fake hands and a fake model."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from owen.skills import _operator
+from owen.skills._operator import Control, Operator, Stop, View, operate
+from owen.skills.base import ToolRegistry, tool
+from tests.conftest import FakeLLM, call, reply
+
+BUTTON, EDIT, DOC, TEXT = 50000, 50004, 50030, 50020
+
+
+class Screen:
+    """A tiny fake app: `views` are shown in order, the last one stays."""
+
+    def __init__(self, *views: View) -> None:
+        self.views = list(views)
+        self.n = 0
+
+    def __call__(self) -> View:
+        v = self.views[min(self.n, len(self.views) - 1)]
+        self.n += 1
+        return v
+
+
+class FakeHands:
+    def __init__(self, focused: Control | None = None) -> None:
+        self.log: list[tuple] = []
+        self.focus = focused
+
+    def click(self, view, x, y, button="left", double=False):
+        self.log.append(("click", x, y))
+        return ""
+
+    def type(self, view, text, clear):
+        self.log.append(("type", text, clear))
+        return ""
+
+    def press(self, view, keys):
+        self.log.append(("press", *keys))
+        return ""
+
+    def scroll(self, view, x, y, clicks):
+        self.log.append(("scroll", clicks))
+        return ""
+
+    def focused(self):
+        return self.focus
+
+
+def view(*controls: Control, title: str = "App", process: str = "app.exe", scale: float = 1.0) -> View:
+    return View(7, title, process, (100, 50, 1100, 850), scale, list(controls), "aW1n", (1000, 800))
+
+
+def edit(name: str = "", **kw) -> Control:
+    return Control(EDIT, name, (200, 60, 400, 80), **kw)
+
+
+@pytest.fixture(autouse=True)
+def logged(monkeypatch):
+    seen: list[tuple] = []
+    monkeypatch.setattr(_operator, "log_action", lambda level, tool_, what, outcome, **k:
+                        seen.append((level.value, what, outcome)))
+    return seen
+
+
+def op(llm, screen, hands, goal="do it", asked=None, answer=True) -> Operator:
+    async def confirm(summary: str) -> bool:
+        if asked is not None:
+            asked.append(summary)
+        return answer
+    return Operator({"llm": llm, "tools": ToolRegistry(), "confirm": confirm}, goal,
+                    hands=hands, look=screen, settle_fn=lambda: None)
+
+
+def finish(text="Done.", ok=True):
+    return call("finish", {"success": ok, "summary": text})
+
+
+async def test_searches_in_any_language_without_word_lists():
+    """The field's name is Khmer; nothing in the code knows the word."""
+    hands = FakeHands(edit(focused=True))
+    llm = FakeLLM(call("type_text", {"n": 1, "text": "Cambodia", "field": "search", "submit": True, "effect": "none"}),
+                  finish("Here are the results for Cambodia."))
+    asked: list = []
+    out = await op(llm, Screen(view(edit("ស្វែងរក")), view(edit("ស្វែងរក", value="Cambodia"))), hands, asked=asked).run()
+    assert out == "Here are the results for Cambodia."
+    assert hands.log == [("click", 300, 70), ("type", "Cambodia", True), ("press", "enter")]
+    assert asked == [] and llm.calls[0][0] == "control"
+
+
+async def test_model_gets_picture_and_controls_and_old_pictures_are_dropped():
+    llm = FakeLLM(call("wait", {"seconds": 0}), finish())
+    await op(llm, Screen(view(edit("Name", value="Dara"))), FakeHands()).run()
+    first = llm.calls[0][1][-1]["content"]
+    assert "1. edit 'Name'" in first[0]["text"] and "'Dara'" in first[0]["text"]
+    assert first[1]["image_url"]["url"].startswith("data:image/jpeg")
+    pictures = [m for m in llm.calls[1][1] if isinstance(m["content"], list)]
+    assert len(pictures) == 1
+
+
+async def test_finish_must_look_at_the_result_first():
+    both = {"content": "", "tool_calls": [
+        {"id": "1", "function": {"name": "click", "arguments": json.dumps({"n": 1, "effect": "none"})}},
+        {"id": "2", "function": {"name": "finish", "arguments": json.dumps({"success": True, "summary": "Did it"})}}]}
+    llm = FakeLLM(both, finish("It really opened."))
+    out = await op(llm, Screen(view(Control(BUTTON, "Open", (100, 50, 140, 70)))), FakeHands()).run()
+    assert out == "It really opened." and len(llm.calls) == 2
+
+
+async def test_never_types_when_no_text_field_has_focus():
+    """The old bug: Ctrl+A and letters went to the page itself."""
+    page = Control(DOC, "YouTube", (0, 0, 9, 9), focused=True, readonly=True)
+    hands = FakeHands(page)
+    llm = FakeLLM(call("type_text", {"text": "Cambodia", "field": "search", "effect": "none"}), finish("no", ok=False))
+    await op(llm, Screen(view(edit("x"))), hands).run()
+    assert not [e for e in hands.log if e[0] in ("type", "press")]
+    assert "no text field has the focus" in llm.calls[1][1][-2]["content"]
+
+
+async def test_sending_needs_yes_even_if_the_model_says_no_effect(logged):
+    for process, field, effect in (("telegram.exe", "other", "none"), ("app.exe", "message", "none"),
+                                   ("app.exe", "other", "sends")):
+        hands, asked = FakeHands(edit()), []
+        llm = FakeLLM(call("type_text", {"n": 1, "text": "hello Mom", "field": field, "submit": True, "effect": effect}))
+        out = await op(llm, Screen(view(edit("Write"), process=process)), hands, asked=asked, answer=False).run()
+        assert "stopped" in out and hands.log == []
+        assert "hello Mom" in asked[0]                         # the user hears the real text
+    assert all("hello Mom" not in what for _, what, _ in logged)   # and it is never logged
+
+
+async def test_enter_after_a_draft_in_a_chat_app_needs_yes():
+    hands, asked = FakeHands(edit()), []
+    llm = FakeLLM(call("type_text", {"n": 1, "text": "hi", "field": "message", "effect": "none"}),
+                  call("press_keys", {"keys": "enter", "effect": "none"}), finish("Sent."))
+    await op(llm, Screen(view(edit("Write"), process="telegram.exe")), hands, asked=asked).run()
+    assert len(asked) == 1 and "hi" in asked[0] and hands.log[-1] == ("press", "enter")
+
+
+async def test_commit_buttons_need_yes_but_long_titles_do_not():
+    send, video = Control(BUTTON, "Send", (100, 50, 140, 70)), \
+        Control(50005, "How to delete a git branch the right way", (100, 90, 300, 110))
+    asked: list = []
+    llm = FakeLLM(call("click", {"n": 2, "effect": "none"}), call("click", {"n": 1, "effect": "none"}))
+    hands = FakeHands()
+    await op(llm, Screen(view(send, video)), hands, asked=asked, answer=False).run()
+    assert hands.log == [("click", 200, 100)] and len(asked) == 1 and "Send" in asked[0]
+
+
+@pytest.mark.parametrize("control,focus", [
+    (edit("Anything", password=True), None), (edit("Card number"), None), (edit("x"), edit(password=True))])
+async def test_passwords_are_never_typed(control, focus):
+    hands = FakeHands(focus)
+    llm = FakeLLM(call("type_text", {"n": 1, "text": "secret", "field": "other", "effect": "none"}), finish("x", ok=False))
+    await op(llm, Screen(view(control)), hands).run()
+    assert not [e for e in hands.log if e[0] == "type"]
+
+
+async def test_windows_key_and_terminals_are_refused():
+    hands = FakeHands(edit())
+    llm = FakeLLM(call("press_keys", {"keys": "win+r", "effect": "none"}),
+                  call("type_text", {"n": 1, "text": "del x", "field": "other", "effect": "none"}), finish("x", ok=False))
+    await op(llm, Screen(view(edit("Terminal"), process="windowsterminal.exe")), hands).run()
+    assert hands.log == []
+
+
+async def test_picture_point_is_scaled_to_the_screen():
+    hands = FakeHands()
+    llm = FakeLLM(call("click", {"x": 10, "y": 20, "effect": "none"}), finish())
+    await op(llm, Screen(view(scale=1.5)), hands).run()
+    assert hands.log == [("click", 115, 80)]
+
+
+async def test_gives_up_honestly_when_nothing_changes():
+    llm = FakeLLM(*[call("click", {"n": 1, "effect": "none"}) for _ in range(20)])
+    out = await op(llm, Screen(view(Control(BUTTON, "Dead", (100, 50, 140, 70)))), FakeHands()).run()
+    assert "stuck" in out and len(llm.calls) == 5
+    assert "NOTHING CHANGED" in llm.calls[2][1][-1]["content"][0]["text"]
+
+
+async def test_open_app_then_continue_in_it():
+    reg, opened = ToolRegistry(), []
+
+    @tool("open_app", "Open", {"name": {"type": "string"}})
+    def open_app(name: str) -> str:
+        opened.append(name)
+        return f"Opening {name}."
+    reg.add(open_app)
+    llm = FakeLLM(call("open_app", {"name": "Spotify"}), call("click", {"n": 1, "effect": "none"}), finish("Playing."))
+    o = op(llm, Screen(view(title="Desktop"), view(Control(BUTTON, "Play", (100, 50, 140, 70)))), FakeHands())
+    o.ctx["tools"] = reg
+    assert await o.run() == "Playing." and opened == ["Spotify"] and o.did == ["opened Spotify", "clicked 'Play'"]
+
+
+async def test_question_then_answer_continues_the_task():
+    ctx = {"llm": FakeLLM(call("ask_user", {"question": "Which Dara, work or school?"})), "tools": ToolRegistry()}
+    kw = {"hands": FakeHands(), "look": Screen(view()), "settle_fn": lambda: None}
+    assert await operate(ctx, "open the chat with Dara", **kw) == "Which Dara, work or school?"
+    ctx["llm"] = FakeLLM(finish("Opened."))
+    assert await operate(ctx, "the work one", **kw) == "Opened."
+    system = ctx["llm"].calls[0][1][0]["content"]
+    assert "open the chat with Dara" in system and "Which Dara" in system
+
+
+async def test_mouse_in_the_corner_stops_everything():
+    class Taken(FakeHands):
+        def click(self, *a, **k):
+            raise Stop
+    ctx = {"llm": FakeLLM(call("click", {"n": 1, "effect": "none"})), "tools": ToolRegistry()}
+    out = await operate(ctx, "x", hands=Taken(), look=Screen(view(edit("a"))), settle_fn=lambda: None)
+    assert "stopped" in out
+
+
+async def test_plain_talk_is_not_taken_as_done():
+    llm = FakeLLM(reply("I've searched for it!"), finish("Now it is."))
+    assert await op(llm, Screen(view()), FakeHands()).run() == "Now it is."
+
+
+async def test_follow_up_without_the_name(memory):
+    """Shortly after talking, a sentence no word list knows is judged by the model; trouble means no."""
+    import asyncio
+
+    from owen.core.app import Owen
+    o = Owen.__new__(Owen)
+    o.memory, o.loop = memory, asyncio.get_running_loop()
+    for said, want in (("YES", True), ("NO", False), ("", False)):
+        o.llm = FakeLLM(reply(said))
+        assert await asyncio.to_thread(o._meant_for_me, "seek Cambodia") is want
+    o.llm = None
+    assert await asyncio.to_thread(o._meant_for_me, "seek Cambodia") is False

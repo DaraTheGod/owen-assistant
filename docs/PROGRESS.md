@@ -33,17 +33,20 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 | 6 | Click/type/search in the right in-app search box, never Windows search | ✅ done | b12c614 |
 | 8 | Multi-step actions: make a plan, do it step by step, ask when unsure | ✅ done — `plan_task` (owen/skills/planner.py): smart model plans ≤6 steps, a sub-agent runs each step with the same safety levels, stops on a question / stuck / declined 🔴; optional background job | 2030da7 |
 | 7 | Works in the installed app (not only when run from VS Code) | 🟡 built exe passes `Owen.exe --setup` (LLM, wake-word libs, speech model, transcript.txt); full voice run of the installed app still to be tested by the user | 241bf20 |
-| 9 | "Do anything I can do on my laptop, safely, ask back when unsure" | 🟡 ongoing goal — covered by #8 plus phases 8–9 | |
+| 9 | "Do anything I can do on my laptop, safely, ask back when unsure" | 🟡 the operator loop (`owen/skills/_operator.py`): picture of the front window with numbered controls → `control` model picks the action → real mouse/keyboard → looks again, until the goal is done. No app names, languages or button names hardcoded. Live-tested on a local page only; needs real use in Telegram/Spotify/etc. | see Git |
 | 10 | setup.exe installer (start with Windows + on/off toggle) | ✅ built: `dist\OwenSetup.exe` (~131 MB) via PyInstaller 6.22 + Inno Setup 6.7 (user install). Rebuild: `.venv\Scripts\pyinstaller packaging\owen.spec --noconfirm` then `ISCC.exe packaging\owen.iss` | see Git |
 
 ## Next steps, in order
-1. User tests the installed build (mic, UIA clicks, autostart toggle); fix what breaks there.
+1. User tries real tasks in the installed build; fix from `data/owen.log` (lines starting `operator:`).
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **241bf20**. Local, not pushed: installer build notes.
+- Pushed up to: **241bf20**. Local, not pushed: f954cc8 (installer notes), operator loop commit.
 
 ## Known issues / notes
+- 2026-12-17 bug: in the YouTube app window `search_in_app` picked Chrome's hidden address bar, pressed Ctrl+A on the page and reported success. The word-list/shortcut search was deleted; `search_in_app` and `computer_task` now use the operator loop.
+- `control` model: anthropic/claude-haiku-5.5 (default also in `client.py`, because upgrades keep the old config.yaml). ~$0.0005 per step.
+- For 90 s after a conversation, an overheard sentence without "Owen" goes to the small model as text to decide if it was meant for Owen (`voice.smart_follow_up: false` turns it off).
 - Wake word model `models/hey_owen.onnx` is custom; spoken "Owen, ..." and Ctrl+Alt+O are fallbacks.
 - Items 1–6 are tested with unit tests; real-laptop feedback from the user still pending.
 - First start with `stt_model: auto` downloads large-v3-turbo once (~1.6 GB); falls back to small.en.

@@ -273,7 +273,15 @@ def setup(context: dict) -> list[Tool]:
         return await _bg(press_key, key)
 
     async def click_t(name: str) -> str:
-        return await _bg(click_on_screen, name)
+        """Instant when the name is on the screen; otherwise look at the picture ("the second video")."""
+        from owen.skills._operator import _COMMIT, operate
+        if not _COMMIT.search(name or ""):       # send/delete/buy buttons go through the confirming loop
+            out = await _bg(click_on_screen, name)
+            if not out.startswith(("I don't see", "I found", "I can't read")):
+                return out
+        if not context.get("llm"):
+            return f"I don't see {name} on the screen."
+        return await operate(context, f"In the window in front, click this: {name}")
 
     async def read_t(limit: int = 40) -> str:
         return await _bg(read_screen, limit)

@@ -12,6 +12,8 @@ INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_WHEEL = 0x0800
 WHEEL_DELTA = 120
 
@@ -22,6 +24,7 @@ VK = {
     "delete": 0x2E, "page_up": 0x21, "page_down": 0x22, "home": 0x24, "end": 0x23,
     "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
     "ctrl": 0x11, "shift": 0x10, "alt": 0x12,
+    "/": 0xBF, ",": 0xBC, ".": 0xBE, "-": 0xBD, "=": 0xBB, ";": 0xBA, "[": 0xDB, "]": 0xDD, "`": 0xC0,
     **{f"f{i}": 0x6F + i for i in range(1, 13)},
 }
 ALIASES = {"escape": "esc", "return": "enter", "spacebar": "space", "page down": "page_down",
@@ -287,10 +290,12 @@ def smooth_wheel(clicks: int, seconds: float | None = None) -> bool:
     return ok
 
 
-def click_at(x: int, y: int, double: bool = False) -> bool:
-    """Move the mouse to screen pixel (x, y) and left-click (twice if double)."""
+def click_at(x: int, y: int, double: bool = False, right: bool = False) -> bool:
+    """Move the mouse to screen pixel (x, y) and click (twice if double)."""
     ctypes.windll.user32.SetCursorPos(int(x), int(y))
     time.sleep(0.08)
+    if right:
+        return _send(_mouse(MOUSEEVENTF_RIGHTDOWN), _mouse(MOUSEEVENTF_RIGHTUP))
     ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN), _mouse(MOUSEEVENTF_LEFTUP))
     if double:
         time.sleep(0.05)

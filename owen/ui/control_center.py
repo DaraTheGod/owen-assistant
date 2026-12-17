@@ -97,6 +97,7 @@ MODELS = [
     Field(("llm", "routes", "fast"), "Fast model"),
     Field(("llm", "routes", "smart"), "Smart model"),
     Field(("llm", "routes", "vision"), "Vision model"),
+    Field(("llm", "routes", "control"), "Screen control model", hint="must support images and tools"),
     Field(("llm", "monthly_budget_usd"), "Monthly budget (USD)", "float", lo=0, hi=1000, step=1),
     Field(("agent", "max_tool_steps"), "Max tool steps per request", "int", lo=1, hi=50),
     Field(("agent", "history_turns"), "Short-term memory (messages)", "int", lo=0, hi=200),

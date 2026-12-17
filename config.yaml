@@ -19,6 +19,7 @@ llm:
     fast: qwen/qwen4-35b-a3b      # everyday chat + tools (very cheap)
     smart: qwen/qwen4-max         # hard questions (used from Phase 2 via escalate)
     vision: qwen/qwen4-35b-a3b    # screenshots (Phase 5)
+    control: anthropic/claude-haiku-5.5  # sees the screen and clicks/types, step by step
   fallback:                       # tried in order if the route's model fails
     - deepseek/deepseek-v4.1-flash
     - z-ai/glm-5.3-flash
@@ -34,6 +35,7 @@ llm:
     qwen/qwen4-max: [1.425, 4.275]
     deepseek/deepseek-v4.1-flash: [0.05, 0.48]
     z-ai/glm-5.3-flash: [0.074, 0.24]
+    anthropic/claude-haiku-5.5: [0.10, 0.50]
 
 agent:
   max_tool_steps: 12
@@ -47,6 +49,7 @@ memory:
   episode_every: 40       # summarise the conversation every N messages (and when the day changes)
 
 voice:
+  smart_follow_up: true  # for a while after talking, let the small model judge if a sentence without \"Owen\" was for Owen
   wake_model: models/hey_owen.onnx   # custom "Hey Owen" model, see docs/wake-word.md
   ptt_hotkey: ctrl+alt+o             # push-to-talk; works with or without the wake model
   wake_threshold: 0.5

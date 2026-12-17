@@ -16,7 +16,7 @@ from owen.core.safety import is_yes
 from owen.core.state import State, StateBus
 from owen.core.tasks import TaskManager, TaskScheduler
 from owen.llm.agent import Agent
-from owen.llm.client import LLMClient
+from owen.llm.client import LLMClient, text_of
 from owen.llm.router import Router
 from owen.memory.store import MemoryStore
 from owen.skills import modes
@@ -101,7 +101,7 @@ SILENT_TOOLS = frozenset({
 _QUESTION_START = {"what", "what's", "whats", "how", "how's", "is", "are", "does", "do", "which",
                    "who", "when", "where", "why", "can", "could", "tell"}
 _TROUBLE_RE = re.compile(
-    r"\b(error|sorry|couldn't|could not|can't|cannot|unable|failed|not found|no such|didn't|won't|"
+    r"\b(error|sorry|couldn't|could not|can't|cannot|unable|failed|not found|no such|didn't|won't|stuck|stopped|"
     r"which one|did you mean|not installed)\b", re.I)
 
 
@@ -479,12 +479,37 @@ class Owen:
                     rest, why = plain, "clear command"   # "open YouTube" works even without the name
                 elif attentive and looks_like_command(plain):
                     rest, why = plain, "sounds like a command, we just talked"
+                elif attentive and v.get("smart_follow_up", True) and self._meant_for_me(plain):
+                    rest, why = plain, "follows from what we just did"
             if text:
                 log.info("idle heard: %r -> %s", text,
                          f"accepted ({why})" if rest is not None else "ignored (no 'Owen', not a command)")
             if rest is not None:
                 return rest
         return None
+
+    def _meant_for_me(self, text: str) -> bool:
+        """Shortly after a conversation: ask a small model if this continues it ("now seek Cambodia")
+        or is a video / other people talking. Runs on the listening thread; any problem means no."""
+        if not self.loop or len(re.findall(r"\w+", text)) < 2:
+            return False
+
+        async def ask() -> str:                   # on the main loop: the memory database lives there
+            turns = self.memory.recent_turns(limit=4)
+            talk = "\n".join(f"{t['role']}: {t['content']}" for t in turns)
+            return text_of(await self.llm.chat("control", [
+                {"role": "system", "content": (
+                    "A laptop voice assistant overheard a sentence, without its name being said. Decide if the user "
+                    "is telling the ASSISTANT to do or answer something, or if it is a video, a song or people "
+                    "talking to each other. Words may be mis-heard. Reply only YES or NO; if unsure, NO.")},
+                {"role": "user", "content": f"Last conversation:\n{talk}\n\nOverheard: {text}"}], essential=False))
+
+        try:
+            answer = asyncio.run_coroutine_threadsafe(ask(), self.loop).result(timeout=6)
+            return answer.strip().upper().startswith("YES")
+        except Exception as e:  # noqa: BLE001
+            log.info("follow-up check skipped: %s", type(e).__name__)
+            return False
 
     async def conversation(self, first: str = "") -> None:
         """One wake: listen, answer, then keep listening for follow-ups without the wake word.

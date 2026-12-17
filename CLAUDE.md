@@ -53,6 +53,8 @@ Don't upgrade pip. Don't read or print `.env`. Stop only processes you started.
 - Tools: `tool(name, description, parameters=None, safety=..., describe=..., log=...)(fn)` in `owen/skills/*`.
 - Fast path: `owen/llm/router.py` `Router().match(text)` → `Match(tool, args)`; patterns checked in order.
 - `SILENT_TOOLS` in `owen/core/app.py`: success = chime, no speech.
-- Screen control: `owen/skills/screen.py` (UIA via comtypes), `ui.py` (snapshot/click/type/search_in_app),
-  `_input.py` (mouse/keys, target window = app behind Owen, never Windows search).
+- Screen control: `owen/skills/_operator.py` is the look → act → check loop behind `computer_task`, `search_in_app` and
+  clicks by description. Keep it general: no word lists per app or language. The model declares each action's `effect`;
+  code also forces a confirm for sends/deletes/buys. `screen.py` = scroll/keys/instant click by name, `_input.py` = mouse/keys
+  (target window = app behind Owen, never Windows search), `ui.py` = screenshots, settings pages, tool registration.
 - Packaging: `packaging/owen.spec` (PyInstaller) + `packaging/owen.iss` (Inno Setup).

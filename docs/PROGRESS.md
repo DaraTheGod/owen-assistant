@@ -32,23 +32,22 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 | 5 | Read the screen instantly | ✅ done | eac96ef |
 | 6 | Click/type/search in the right in-app search box, never Windows search | ✅ done | b12c614 |
 | 8 | Multi-step actions: make a plan, do it step by step, ask when unsure | ✅ done — `plan_task` (owen/skills/planner.py): smart model plans ≤6 steps, a sub-agent runs each step with the same safety levels, stops on a question / stuck / declined 🔴; optional background job | 2030da7 |
-| 7 | Works in the installed app (not only when run from VS Code) | 🟡 prep done: per-user install dir is writable (config, .env, data next to Owen.exe); no-console build writes prints to `data/transcript.txt`; still needs a real build + test (with #10) | |
+| 7 | Works in the installed app (not only when run from VS Code) | 🟡 built exe passes `Owen.exe --setup` (LLM, wake-word libs, speech model, transcript.txt); full voice run of the installed app still to be tested by the user | 241bf20 |
 | 9 | "Do anything I can do on my laptop, safely, ask back when unsure" | 🟡 ongoing goal — covered by #8 plus phases 8–9 | |
-| 10 | setup.exe installer (start with Windows + on/off toggle) | ⬜ todo — **needs OK to install PyInstaller**; Inno Setup also needed | |
+| 10 | setup.exe installer (start with Windows + on/off toggle) | ✅ built: `dist\OwenSetup.exe` (~131 MB) via PyInstaller 6.22 + Inno Setup 6.7 (user install). Rebuild: `.venv\Scripts\pyinstaller packaging\owen.spec --noconfirm` then `ISCC.exe packaging\owen.iss` | see Git |
 
 ## Next steps, in order
-1. Items 7 + 10: package with PyInstaller + Inno Setup, test the installed build (paths, data dir, mic,
-   UIA permissions, autostart toggle), fix what breaks there.
+1. User tests the installed build (mic, UIA clicks, autostart toggle); fix what breaks there.
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **d5a419d** (Phase 9). Local, not pushed: installed-build prep (transcript.txt).
+- Pushed up to: **241bf20**. Local, not pushed: installer build notes.
 
 ## Known issues / notes
 - Wake word model `models/hey_owen.onnx` is custom; spoken "Owen, ..." and Ctrl+Alt+O are fallbacks.
 - Items 1–6 are tested with unit tests; real-laptop feedback from the user still pending.
 - First start with `stt_model: auto` downloads large-v3-turbo once (~1.6 GB); falls back to small.en.
-- Heavy deps not installed and need permission: pyinstaller, mss, Pillow.
+- Installed with permission: pyinstaller (venv), Inno Setup 6 (user, %LOCALAPPDATA%\Programs). Still need permission: mss, Pillow.
 
 ## Reports
 Put short reports in `docs/reports/` (e.g. `2026-12-17-install-test.md`) and link them here.

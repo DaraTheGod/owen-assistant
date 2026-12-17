@@ -32,7 +32,7 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 | 5 | Read the screen instantly | ✅ done | eac96ef |
 | 6 | Click/type/search in the right in-app search box, never Windows search | ✅ done | b12c614 |
 | 8 | Multi-step actions: make a plan, do it step by step, ask when unsure | ✅ done — `plan_task` (owen/skills/planner.py): smart model plans ≤6 steps, a sub-agent runs each step with the same safety levels, stops on a question / stuck / declined 🔴; optional background job | 2030da7 |
-| 7 | Works in the installed app (not only when run from VS Code) | ⬜ todo (with #10) | |
+| 7 | Works in the installed app (not only when run from VS Code) | 🟡 prep done: per-user install dir is writable (config, .env, data next to Owen.exe); no-console build writes prints to `data/transcript.txt`; still needs a real build + test (with #10) | |
 | 9 | "Do anything I can do on my laptop, safely, ask back when unsure" | 🟡 ongoing goal — covered by #8 plus phases 8–9 | |
 | 10 | setup.exe installer (start with Windows + on/off toggle) | ⬜ todo — **needs OK to install PyInstaller**; Inno Setup also needed | |
 
@@ -42,8 +42,7 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **022e591**.
-- Local, not pushed: Phase 9 commit (proactive alerts).
+- Pushed up to: **d5a419d** (Phase 9). Local, not pushed: installed-build prep (transcript.txt).
 
 ## Known issues / notes
 - Wake word model `models/hey_owen.onnx` is custom; spoken "Owen, ..." and Ctrl+Alt+O are fallbacks.

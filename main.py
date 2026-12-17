@@ -127,6 +127,18 @@ def run_gui(cfg: dict) -> int:
     return code
 
 
+def _keep_prints() -> None:
+    """Installed Owen.exe has no console: send what Owen prints (replies, heard text) to
+    data/transcript.txt so it can still be read and copied."""
+    if sys.stdout is not None:
+        return
+    from owen.core.config import DATA
+    f = open(DATA / "transcript.txt", "a", encoding="utf-8", buffering=1)  # noqa: SIM115 - process lifetime
+    sys.stdout = f
+    if sys.stderr is None:
+        sys.stderr = f
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Owen voice assistant")
     p.add_argument("--text", action="store_true", help="chat in the terminal")
@@ -137,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     setup_logging(logging.DEBUG if args.debug else logging.INFO)
+    _keep_prints()
 
     if args.install_startup:
         from owen.core.startup import install_startup

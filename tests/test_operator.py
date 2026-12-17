@@ -334,3 +334,35 @@ async def test_enter_after_typing_a_file_name_needs_no_yes():
     assert await run("explorer.exe") == ([], True)
     asked, pressed = await run("someapp.exe")          # unknown app: still asks
     assert len(asked) == 1 and not pressed
+
+
+async def test_reads_whole_pages_and_goes_on_to_the_next(monkeypatch):
+    from owen.skills import documents
+    monkeypatch.setattr(documents, "LAST", {"title": "", "text": ""})
+    texts = ["first page " * 2000, "second page"]
+    n = [0]
+
+    def read(hwnd):
+        return texts[n[0]]
+
+    class Next(FakeHands):
+        def click(self, view, x, y, button="left", double=False):
+            n[0] = 1
+            return super().click(view, x, y, button, double)
+    link = Control(50005, "Next page", (200, 60, 400, 80))
+    llm = FakeLLM(call("read_page", {}), call("read_page", {"part": 2}), call("read_page", {"part": 2}),
+                  call("click", {"n": 1, "effect": "none"}), call("read_page", {}), finish("It says this."))
+    o = op(llm, Screen(view(link)), Next(), goal="read all pages")
+    o.read = read
+    assert await o.run() == "It says this."
+    tool_results = [m["content"] for m in llm.calls[-1][1] if m["role"] == "tool"]
+    assert "Part 1 of 2" in tool_results[0] and "Part 2 of 2" in tool_results[1]
+    assert "already read" in tool_results[2] and "second page" in tool_results[4]
+    assert documents.LAST["text"].endswith("second page") and "first page" in documents.LAST["text"]
+
+
+def test_read_text_is_tidy_and_hides_secrets():
+    from owen.skills._reader import tidy
+    assert tidy("a\u00a0 b\r\n\r\n  c ") == "a b\nc"
+    out = tidy("OPENROUTER_API_KEY=sk-123 and password: hunter2\nthe token ring network")
+    assert "sk-123" not in out and "hunter2" not in out and "the token ring network" in out

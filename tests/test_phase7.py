@@ -241,3 +241,56 @@ def test_router_phase7_rules() -> None:
     assert Router().match("good morning").tool == "briefing"
     m = Router().match("remind me tomorrow at 8 to call mom")
     assert m.tool == "remind_me" and m.args["text"] == "call mom"
+
+
+async def test_summary_reads_the_whole_page_in_front(monkeypatch) -> None:
+    from owen.skills import _reader
+    monkeypatch.setattr(documents, "LAST", {"title": "", "text": ""})
+    monkeypatch.setattr(_reader, "read_front", lambda: ("Long article", "word " * 20000 + "THE END"))
+    await documents.summarize(None, "")
+    assert documents.LAST["title"] == "Long article" and documents.LAST["text"].endswith("THE END")
+
+
+class SearchLLM:
+    """Fake model with a fake web search."""
+
+    def __init__(self, *replies: str) -> None:
+        self.replies, self.asked, self.calls = list(replies), [], []
+
+    async def web_search(self, q, n=8):
+        self.asked.append(q)
+        return [(q, f"https://www.{len(q)}.com/x", "excerpt about " + q), ("same", "https://same.com", "shared")]
+
+    async def chat(self, route, messages, **kw):
+        from types import SimpleNamespace as N
+        self.calls.append((route, messages))
+        return N(message=N(content=self.replies.pop(0)))
+
+
+async def test_research_reads_several_searches(monkeypatch) -> None:
+    monkeypatch.setattr(documents, "LAST", {"title": "", "text": ""})
+
+    def get(url, timeout=0):
+        if "same" in url:
+            return "<p>" + "full page " * 50 + "</p>"
+        raise OSError("blocked")
+    monkeypatch.setattr(search.web, "http_get", get)
+    llm = SearchLLM("1. cheap phones\n- best phones 2026", "Here is the answer.")
+    assert await search.research(llm, "which phone") == "Here is the answer."
+    assert llm.asked == ["which phone", "cheap phones", "best phones 2026"]
+    assert llm.calls[-1][0] == "reading"
+    text = documents.LAST["text"]
+    assert text.count("<source") == 1 and "shared" in text and "full page" in text     # short excerpts alone are dropped
+
+
+async def test_look_up_uses_the_search_and_never_guesses(monkeypatch) -> None:
+    monkeypatch.setattr(search.web, "http_get", lambda url, timeout=0: "<p>" + "news " * 100 + "</p>")
+    llm = SearchLLM("They won, says same.com.")
+    assert await search.answer(llm, "who won") == "They won, says same.com."
+
+    async def broken(q, n=8):
+        raise RuntimeError("over budget")
+    llm = SearchLLM()
+    llm.web_search = broken
+    monkeypatch.setattr(search, "gather", lambda q, pages=3: ([], []))
+    assert "won't guess" in await search.answer(llm, "who won")

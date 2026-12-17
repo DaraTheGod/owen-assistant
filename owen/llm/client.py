@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 DEFAULT_ROUTES = {"control": "meta/muse-ember-1.1",      # sees the screen and picks the next action
                   "ears": "xiaomi/mimo-v2.6-flash"}             # hears the recording itself
 ROUTE_OPTIONS: dict[str, dict] = {"control": {"max_tokens": 1200, "temperature": 0.2, "timeout": 15},
+                                  "reading": {"max_tokens": 1500, "temperature": 0.3, "timeout": 60},
+                                  "search": {"max_tokens": 1000, "temperature": 0.0, "timeout": 20},
                                   "ears": {"max_tokens": 300, "temperature": 0.0}}
 ROUTE_FALLBACK = {"ears": ["qwen/qwen3.8-omni-flash"]}          # the normal fallbacks can't hear
 # Thinking before answering costs seconds. These models are told how much of it we want.
@@ -153,7 +155,7 @@ class LLMClient:
 
     # ---------- the call ----------
     async def chat(self, route: str, messages: list[dict], tools: list[dict] | None = None,
-                   essential: bool = True) -> ChatResult:
+                   essential: bool = True, plugins: list[dict] | None = None) -> ChatResult:
         self._check_budget(essential)
         errors: list[str] = []
         for spec in self.chain(route):
@@ -168,6 +170,8 @@ class LLMClient:
                 kwargs["tools"] = tools
             if provider == "openrouter":
                 kwargs["extra_body"] = {"usage": {"include": True}}
+                if plugins:
+                    kwargs["extra_body"]["plugins"] = plugins
                 if model in REASONING:
                     kwargs["extra_body"]["reasoning"] = REASONING[model]
             start = time.monotonic()
@@ -183,6 +187,20 @@ class LLMClient:
             self._log_usage(route, spec, resp.usage, cost, time.monotonic() - start)
             return ChatResult(resp.choices[0].message, spec, cost)
         raise AllModelsFailed("; ".join(errors))
+
+
+    async def web_search(self, query: str, n: int = 8) -> list[tuple[str, str, str]]:
+        """Web results as (title, url, excerpt), through OpenRouter's search (about $0.001 each)."""
+        res = await self.chat("search", [{"role": "user", "content": f"{query}\n\nReply with only: ok"}],
+                              essential=False,
+                              plugins=[{"id": "web", "engine": "parallel", "mode": "fast", "max_results": n}])
+        out = []
+        for a in getattr(res.message, "annotations", None) or []:
+            a = a if isinstance(a, dict) else a.model_dump()
+            c = a.get("url_citation") or {}
+            if str(c.get("url") or "").startswith("http"):
+                out.append((str(c.get("title") or ""), c["url"], str(c.get("content") or "")))
+        return out
 
 
 async def _selftest(cfg: dict) -> str:

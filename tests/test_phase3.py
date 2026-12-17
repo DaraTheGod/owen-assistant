@@ -261,3 +261,40 @@ async def test_cancel_stops_the_server_behind_the_command(tmp_path):
     await asyncio.gather(kept["job"], return_exceptions=True)
     psutil.wait_procs([p for p in psutil.process_iter() if p.pid == pid], timeout=5)
     assert not psutil.pid_exists(pid)
+
+
+async def test_running_an_app_opens_its_page_when_it_is_up(tmp_path, monkeypatch):
+    """A real little web server that prints nothing: found by the port it opens."""
+    import sys
+
+    from owen.skills import _servers
+    (tmp_path / "index.html").write_text("<h1>hi</h1>")
+    (tmp_path / "app.py").write_text(
+        "import http.server as h\n"
+        "class Q(h.SimpleHTTPRequestHandler):\n    def log_message(self, *a): pass\n"
+        "h.ThreadingHTTPServer(('127.0.0.1', 0), Q).serve_forever()\n")
+    shown, said = [], []
+    monkeypatch.setattr(_servers, "show", shown.append)
+    bus = EventBus()
+
+    async def on_alert(text=""):
+        said.append(text)
+    bus.subscribe("alert", on_alert)
+    jobs = TaskManager(bus)
+    tools = {t.name: t for t in dev.make_tools({}, None, jobs)}
+    await tools["run_and_watch"].run({"command": f'"{sys.executable}" app.py', "project": str(tmp_path)})
+    job = jobs.list()[0]
+    for _ in range(150):
+        await asyncio.sleep(0.1)
+        if said:
+            break
+    jobs.cancel()
+    await asyncio.gather(job.task, return_exceptions=True)
+    assert len(shown) == 1 and shown[0].startswith("http://localhost:")
+    assert said == [f"{tmp_path.name} is running. I opened it in the browser."]
+
+
+def test_only_this_laptops_addresses_are_read_from_output():
+    from owen.skills import _servers
+    text = "Local: \x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/ Network: http://192.168.1.5:5174 see https://evil.example:99"
+    assert _servers.ports_in(text) == [5173]

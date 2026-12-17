@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from owen.core.safety import Safety
-from owen.skills import _projects, _win
+from owen.skills import _projects, _servers, _win
 from owen.skills.base import Tool, tool
 
 NO_WINDOW = 0x08000000
@@ -156,12 +156,32 @@ def make_tools(cfg: dict, llm=None, jobs=None) -> list[Tool]:
             proc = await asyncio.create_subprocess_shell(
                 command, cwd=str(path), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                 creationflags=NO_WINDOW if os.name == "nt" else 0)
+            kept = bytearray()
+
+            async def announce() -> None:
+                """A server never finishes: say so as soon as its page answers, and open it."""
+                while True:
+                    await asyncio.sleep(1)
+                    url = await asyncio.to_thread(_servers.find_page, proc.pid, kept.decode("utf-8", errors="replace"))
+                    if url:
+                        await asyncio.to_thread(_servers.show, url)
+                        events = getattr(jobs, "events", None)
+                        if events:
+                            await events.publish("alert", text=f"{path.name} is running. I opened it in the browser.")
+                        return
+            watch = asyncio.create_task(announce())
             try:
-                out, _ = await proc.communicate()
+                while chunk := await proc.stdout.read(4096):
+                    kept += chunk
+                    del kept[:-20000]
+                await proc.wait()
             except asyncio.CancelledError:
                 _win.stop_tree(proc.pid)      # also the dev server behind npm
+                await proc.wait()
                 raise
-            tail = out.decode("utf-8", errors="replace").strip()[-1500:]
+            finally:
+                watch.cancel()
+            tail = kept.decode("utf-8", errors="replace").strip()[-1500:]
             head = "Passed (exit 0)." if proc.returncode == 0 else f"Failed with exit code {proc.returncode}."
             return f"{head}\n{tail}".strip()
 
@@ -221,7 +241,8 @@ def make_tools(cfg: dict, llm=None, jobs=None) -> list[Tool]:
              describe=lambda a: (f"{'Force-push' if a.get('force') else 'Push'} "
                                  f"{a.get('project') or 'the current project'} to GitHub"))(git_push),
         tool("list_ports", "Which programs are listening on local dev ports (dev servers, databases).")(list_ports),
-        tool("run_and_watch", "Run a shell command (tests, build) in a project in the background and report. "
+        tool("run_and_watch", "Run a shell command (tests, build, or start the app) in a project in the background and report. "
+             "When it starts a web app, the page opens by itself once it is up. "
              "Take the command from project_info.",
              {"type": "object", "properties": {"command": {"type": "string"}, "project": PROJECT},
               "required": ["command"]}, safety=Safety.CONFIRM,

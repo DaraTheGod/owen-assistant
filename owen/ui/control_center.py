@@ -81,6 +81,18 @@ VOICE = [
     Field(("voice", "stt_model"), "Speech model (restart)", "choice",
           choices=("tiny.en", "base.en", "small.en", "medium.en")),
 ]
+ALERTS = [
+    Field(("proactive", "enabled"), "Speak up on my own (alerts)", "bool"),
+    Field(("proactive", "battery_low"), "Low battery warning", "bool"),
+    Field(("proactive", "low_percent"), "Low battery at (%)", "int", lo=5, hi=50),
+    Field(("proactive", "battery_full"), "Tell me when full and still plugged in", "bool"),
+    Field(("proactive", "downloads"), "Download finished", "bool"),
+    Field(("proactive", "calendar"), "Calendar event soon", "bool"),
+    Field(("proactive", "calendar_minutes"), "Minutes before an event", "int", lo=1, hi=120),
+    Field(("proactive", "vip_messages"), "VIP messages (Telegram/Gmail)", "bool",
+          hint="names go in config.yaml under proactive: vip"),
+    Field(("proactive", "morning_briefing"), "Morning briefing", "bool"),
+]
 MODELS = [
     Field(("llm", "routes", "fast"), "Fast model"),
     Field(("llm", "routes", "smart"), "Smart model"),
@@ -226,6 +238,7 @@ class ControlCenter(QWidget):
         self.add_section("Dashboard", self._dashboard())
         self.add_section("General", FormPage("General", GENERAL, owen, self._applied))
         self.add_section("Voice", FormPage("Voice", VOICE, owen, self._applied))
+        self.add_section("Alerts", FormPage("Alerts", ALERTS, owen, self._applied))
         models = FormPage("AI models", MODELS, owen, self._applied)
         self._secrets(models.extra)
         self.add_section("AI models", models)

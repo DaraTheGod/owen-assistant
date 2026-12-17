@@ -80,6 +80,22 @@ skills:
   # in .env as CALENDAR_ICS=... (it is private). Empty = no calendar in the briefing.
   calendar_ics: "${CALENDAR_ICS}"
 
+proactive:                # Owen speaks up on his own (toast only while focus/gaming mode is on)
+  enabled: true
+  interval_seconds: 30    # how often to check (minimum 30)
+  battery_low: true       # warn at or below low_percent when not charging
+  low_percent: 15
+  battery_full: true      # plugged in at 100% for full_minutes
+  full_minutes: 30
+  downloads: true         # a new file in Downloads finished
+  downloads_dir: ""       # empty = your Downloads folder
+  calendar: true          # event starting soon (needs calendar_ics above)
+  calendar_minutes: 10
+  vip_messages: true      # Telegram/Gmail notification from someone in the vip list
+  vip: []                 # names as they show in notifications, e.g. ["Mom", "Boss"]
+  morning_briefing: true  # once a day, the first time Owen runs in these hours
+  morning_hours: [5, 11]
+
 coding:
   agent: claude           # coding agent CLI for "fix the bug in X": claude (Claude Code) or aider
   project_dirs: []        # folders that hold your projects, e.g. ["D:/Dara"]; empty = ~/Projects, ~/source/repos ...

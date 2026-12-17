@@ -19,6 +19,7 @@ from owen.llm.agent import Agent
 from owen.llm.client import LLMClient
 from owen.llm.router import Router
 from owen.memory.store import MemoryStore
+from owen.skills import modes
 from owen.skills.base import ToolRegistry
 
 log = logging.getLogger("owen.app")
@@ -169,6 +170,7 @@ class Owen:
         self.on_open_settings: Callable[[], None] | None = None   # set by the GUI (thread-safe signal)
         self.events.subscribe("reminder", self._on_reminder)
         self.events.subscribe("task_done", self._on_task_done)
+        self.events.subscribe("alert", self._on_alert)
         self.events.subscribe("open_settings", self._on_open_settings)
         self._speech = asyncio.Lock()
         self.voice_mode = False
@@ -231,8 +233,16 @@ class Owen:
     async def _on_task_done(self, id: int = 0, title: str = "", status: str = "done",  # noqa: A002
                             result: str = "") -> None:
         """Announce a finished background job, but only once Owen is idle (never mid-sentence)."""
-        text = announce_text(title, status, result)
+        await self._on_alert(announce_text(title, status, result))
+
+    async def _on_alert(self, text: str = "") -> None:
+        """Proactive alert: always a toast; spoken once Owen is idle, unless focus/gaming mode is on."""
+        if not text:
+            return
         self.bus.notify(text)
+        if modes.STATE.quiet:
+            log.info("alert kept quiet (focus/gaming mode)")
+            return
         if not (self.voice_mode and self.tts):
             print(f"\nowen> {text}")
             return

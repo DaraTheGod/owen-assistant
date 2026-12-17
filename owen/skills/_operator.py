@@ -56,6 +56,7 @@ class Control:
     password: bool = False
     enabled: bool = True
     readonly: bool = False
+    el: Any = field(default=None, repr=False, compare=False)     # the live control, when there is one
 
     @property
     def centre(self) -> tuple[int, int]:
@@ -152,7 +153,7 @@ def read_controls(hwnd: int, area: tuple[int, int, int, int]) -> list[Control]:
             password = bool(el.CachedIsPassword)
             value = "" if password or kind not in EDITS else str(el.GetCachedPropertyValue(30045) or "")
             out.append(Control(kind, name, (r.left, r.top, r.right, r.bottom), value,
-                               bool(el.CachedHasKeyboardFocus), password, bool(el.CachedIsEnabled)))
+                               bool(el.CachedHasKeyboardFocus), password, bool(el.CachedIsEnabled), el=el))
         except Exception:  # noqa: BLE001 - controls can vanish while we read them
             continue
     if len(out) > MAX_CONTROLS:                   # busy window: keep what can be used, then plain text
@@ -160,6 +161,29 @@ def read_controls(hwnd: int, area: tuple[int, int, int, int]) -> list[Control]:
         keep = {id(c) for c in (useful + [c for c in out if c not in useful])[:MAX_CONTROLS]}
         keep |= {id(c) for c in out if c.kind in EDITS or c.focused}
         out = [c for c in out if id(c) in keep]
+    return out
+
+
+def popups(hwnd: int) -> list[int]:
+    """Open menus, dropdowns and flyouts of this app: they are separate windows lying on top of it."""
+    u = ctypes.windll.user32
+    u.GetWindow.restype = wintypes.HWND
+    out: list[int] = []
+
+    def visit(h: int, _: int) -> bool:
+        if h == hwnd:
+            return False                          # the rest lies below
+        cloaked = wintypes.DWORD()
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), 14, ctypes.byref(cloaked), 4)
+        captioned = (u.GetWindowLongW(wintypes.HWND(h), -16) & 0xC00000) == 0xC00000
+        own = int(u.GetWindow(wintypes.HWND(h), 4) or 0) == hwnd
+        if u.IsWindowVisible(wintypes.HWND(h)) and not cloaked.value and (own or not captioned) \
+                and _input.same_app(h, hwnd):
+            x1, y1, x2, y2 = _window_rect(h)
+            if x2 - x1 > 20 and y2 - y1 > 20 and not _input.is_own_window(h):
+                out.append(int(h))
+        return len(out) < 4
+    u.EnumWindows(ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(visit), 0)
     return out
 
 
@@ -243,9 +267,19 @@ def observe() -> View:
         return View()
     _input.focus_window(hwnd)                     # what we photograph must be what we act on
     v = View(hwnd, _input.window_title(hwnd), _input.process_name(hwnd), _on_desktop(_window_rect(hwnd)))
+    menus: list[Control] = []
+    for h in popups(hwnd):
+        r = _on_desktop(_window_rect(h))
+        a = v.rect
+        v.rect = (min(a[0], r[0]), min(a[1], r[1]), max(a[2], r[2]), max(a[3], r[3]))
+        try:
+            menus += read_controls(h, r)
+        except Exception as e:  # noqa: BLE001
+            log.info("menu unreadable: %s", type(e).__name__)
     try:
-        v.controls = read_controls(hwnd, v.rect)
+        v.controls = menus + read_controls(hwnd, v.rect)
     except Exception as e:  # noqa: BLE001 - some apps expose nothing; the picture still works
+        v.controls = menus
         log.info("controls unreadable: %s", type(e).__name__)
     try:
         v.image, v.size, v.scale = _picture(v)
@@ -273,6 +307,50 @@ class Hands:
         self.check_user()
         if _input.foreground() != view.hwnd and not _input.focus_window(view.hwnd):
             return "another window took the focus, nothing was pressed"
+        return ""
+
+    def reach(self, view: View, pos: tuple[int, int], c: Control | None) -> tuple[tuple[int, int] | None, str]:
+        """A spot where a click really lands on the target, even when a floating widget covers part of it."""
+        self._ready(view)
+        return _input.clear_point(view.hwnd, pos, c.rect if c else None)
+
+    def use(self, c: Control, focus_only: bool) -> bool:
+        """Reach a completely covered control without the mouse."""
+        if c.el is None:
+            return False
+        from owen.skills import screen
+        try:
+            if focus_only:
+                c.el.SetFocus()
+                return True
+            pat = screen._pattern(c.el, screen.INVOKE_PATTERN_ID, "IUIAutomationInvokePattern")
+            if pat is None:
+                return False
+            pat.Invoke()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def hover(self, view: View, x: int, y: int) -> str:
+        if err := self._ready(view):
+            return err
+        _input.move_to(x - 3, y)                  # a small real movement, so the app notices
+        time.sleep(0.05)
+        _input.move_to(x, y)
+        return ""
+
+    def drag(self, view: View, start: tuple[int, int], end: tuple[int, int]) -> str:
+        if err := self._ready(view):
+            return err
+        return "" if _input.drag(*start, *end) else "Windows blocked the mouse"
+
+    def window(self, view: View, action: str) -> str:
+        self.check_user()
+        u, h = ctypes.windll.user32, wintypes.HWND(view.hwnd)
+        if action == "close":
+            u.PostMessageW(h, 0x10, 0, 0)         # like the X button: the app may still ask to save
+        else:
+            u.ShowWindow(h, {"maximize": 3, "minimize": 6, "restore": 9}[action])
         return ""
 
     def click(self, view: View, x: int, y: int, button: str = "left", double: bool = False) -> str:
@@ -356,6 +434,13 @@ ACTIONS = [
     _fn("scroll", "Scroll to see more, over a control or the middle of the window.",
         {"direction": {"type": "string", "enum": ["up", "down"]}, "clicks": {"type": "integer"}, "n": _N, **_XY},
         ["direction"]),
+    _fn("hover", "Move the mouse over something without clicking (shows hidden buttons, player controls, tooltips, "
+                 "submenus).", {"n": _N, **_XY}),
+    _fn("drag", "Press on one place, move to another, release: sliders, seek bars, moving or selecting things.",
+        {"n": _N, **_XY, "to_n": {"type": "integer"}, "to_x": {"type": "integer"}, "to_y": {"type": "integer"},
+         "effect": _EFFECT, "approval_text": _SAY}, ["effect"]),
+    _fn("window", "Change the window in front itself. (Full screen is a key or button of the app, not this.)",
+        {"action": {"type": "string", "enum": ["maximize", "minimize", "restore", "close"]}}, ["action"]),
     _fn("open_app", "Open an app, or bring it to the front if it is already open.", {"name": {"type": "string"}}, ["name"]),
     _fn("open_website", "Open a website in the browser.", {"site": {"type": "string"}}, ["site"]),
     _fn("wait", "Wait for something to load.", {"seconds": {"type": "number"}}),
@@ -380,6 +465,12 @@ position and text in any language. Then call the next action. After it you get a
   site, stay in it: never open the same site again somewhere else because an action failed.
 - The fewest steps win. When the picture already shows the goal is done, finish at once.
 - Prefer control numbers. Use x,y only for things in the picture that have no number.
+- You know how apps work: use that. Keyboard shortcuts are often quickest (back alt+left, full screen f11 or the
+  player's own key, new tab ctrl+t, undo ctrl+z, the app's documented shortcuts). Otherwise look in menus: "...",
+  the hamburger icon, the menu bar, right-click, settings, a profile picture. Open one, read it, choose.
+  Player controls and some buttons only appear on hover. Leave a menu, dialog or full screen with esc.
+- Small floating widgets of other programs (clock, island, meters) may lie on top of the window. They are not part
+  of the app: ignore them and never click them.
 - To search: find the search field or magnifier icon, type_text with submit=true. To write a message: open the
   right chat first, check its name at the top, then type in the message field.
 - You may call several actions at once only when the later ones don't depend on seeing the result.
@@ -525,6 +616,7 @@ class Operator:
     async def _act(self, name: str, a: dict) -> str:
         try:
             handler = {"click": self._click, "type_text": self._type, "press_keys": self._press,
+                       "hover": self._hover, "drag": self._drag, "window": self._window,
                        "scroll": self._scroll, "open_app": self._open, "open_website": self._open,
                        "wait": self._wait}.get(name)
             if handler is None:
@@ -570,8 +662,13 @@ class Operator:
                        and _COMMIT.search(c.name))
         if not await self._allowed(a, f"Click '{label}' in {self.view.title[:50]}", commits):
             return "DECLINED by the user."
-        err = await asyncio.to_thread(self.hands.click, self.view, *pos, str(a.get("button") or "left"),
-                                      bool(a.get("double")))
+        button = str(a.get("button") or "left")
+        spot, cover = await asyncio.to_thread(self.hands.reach, self.view, pos, c)
+        if spot is None:
+            if button == "left" and c and await asyncio.to_thread(self.hands.use, c, False):
+                return self._done(f"clicked '{label}'")
+            return f"Error: that spot is covered by {cover!r}, a window of another program. Use another way."
+        err = await asyncio.to_thread(self.hands.click, self.view, *spot, button, bool(a.get("double")))
         return f"Error: {err}." if err else self._done(f"clicked '{label}'")
 
     async def _type(self, a: dict) -> str:
@@ -589,7 +686,14 @@ class Operator:
         if submit and not await self._allowed(a, f"Send what I typed into '{label}' in {self.view.title[:50]}",
                                               self._sends(kind), text):
             return "DECLINED by the user."
-        now = None
+        now, covered = None, False
+        if pos:
+            spot, cover = await asyncio.to_thread(self.hands.reach, self.view, pos, c)
+            if spot is None:
+                if not (c and await asyncio.to_thread(self.hands.use, c, True)):
+                    return f"Error: that field is covered by {cover!r}, a window of another program. Use another way."
+                covered = True
+            pos = spot
         for wait in (0.25, 0.6):                  # a slow page may need a second click before the cursor is in
             if pos:
                 if err := await asyncio.to_thread(self.hands.click, self.view, *pos):
@@ -602,7 +706,7 @@ class Operator:
             return "Error: that is a password field. Use ask_user and let the user fill it in."
         # Apps that describe their controls must show a text field with the focus. Otherwise letters
         # would act as shortcuts on the page (this is how a whole page once got selected).
-        if not _takes_text(now):
+        if not _takes_text(now) or (covered and now is None):
             return ("Error: nothing was typed, because no text field has the focus (the focus is on a "
                     f"{KINDS.get(now.kind, 'page')}). Look at the next picture and pick the field itself.")
         clear = bool(a["clear"]) if a.get("clear") is not None else kind == "search"
@@ -640,6 +744,38 @@ class Operator:
         if sends and not err:
             self.draft = ""
         return f"Error: {err}." if err else self._done(what)
+
+    async def _hover(self, a: dict) -> str:
+        c, pos, err = self._target(a)
+        if err or not pos:
+            return "Error: " + (err or "say where (n or x, y).")
+        spot, cover = await asyncio.to_thread(self.hands.reach, self.view, pos, c)
+        if spot is None:
+            return f"Error: covered by {cover!r}, a window of another program."
+        err = await asyncio.to_thread(self.hands.hover, self.view, *spot)
+        return f"Error: {err}." if err else self._done(f"pointed at '{(c.name if c else '')[:60] or 'the picture'}'")
+
+    async def _drag(self, a: dict) -> str:
+        c, start, err = self._target(a)
+        _, end, err2 = self._target({"n": a.get("to_n"), "x": a.get("to_x"), "y": a.get("to_y")})
+        if err or err2 or not start or not end:
+            return "Error: " + (err or err2 or "give a start (n or x,y) and an end (to_n or to_x,to_y).")
+        what = f"Drag '{(c.name if c else '')[:60] or 'something'}' in {self.view.title[:50]}"
+        if not await self._allowed(a, what, False):
+            return "DECLINED by the user."
+        for p in (start, end):
+            spot, cover = await asyncio.to_thread(self.hands.reach, self.view, p, None)
+            if spot is None:
+                return f"Error: covered by {cover!r}, a window of another program."
+        err = await asyncio.to_thread(self.hands.drag, self.view, start, end)
+        return f"Error: {err}." if err else self._done("dragged" + what[4:])
+
+    async def _window(self, a: dict) -> str:
+        action = str(a.get("action") or "")
+        if action not in ("maximize", "minimize", "restore", "close"):
+            return "Error: unknown window action."
+        err = await asyncio.to_thread(self.hands.window, self.view, action)
+        return f"Error: {err}." if err else self._done(f"{action.removesuffix('e')}ed the window")
 
     async def _scroll(self, a: dict) -> str:
         _, pos, err = self._target(a)

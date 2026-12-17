@@ -53,6 +53,7 @@ def io(monkeypatch):
     monkeypatch.setattr(_input, "focus_window", lambda h: log["focus"].append(h) or True)
     monkeypatch.setattr(_input, "target_window", lambda: 42)
     monkeypatch.setattr(screen, "_last_hwnd", 42)
+    monkeypatch.setattr(_input, "clear_point", lambda hwnd, pos, rect=None: (pos, ""))
     monkeypatch.setattr(screen, "_pattern", lambda el, pid, iface: None)
     return log
 

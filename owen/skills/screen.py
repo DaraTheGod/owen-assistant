@@ -181,6 +181,14 @@ def centre(el) -> tuple[int, int] | None:
     return (r.left + r.right) // 2, (r.top + r.bottom) // 2
 
 
+def _rect(el) -> tuple[int, int, int, int] | None:
+    try:
+        r = el.CurrentBoundingRectangle
+        return r.left, r.top, r.right, r.bottom
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _pattern(el, pid: int, iface_name: str):
     try:
         from comtypes.gen import UIAutomationClient as UIA
@@ -201,6 +209,8 @@ def _activate(el) -> tuple[bool, str]:
     """Click an element. Returns (worked, how-or-why-not)."""
     _input.focus_window(_last_hwnd)
     pos = centre(el)
+    if pos and _last_hwnd:                         # a floating widget may sit on top of it
+        pos = _input.clear_point(_last_hwnd, pos, _rect(el))[0]
     if _control_type(el) in CLICK_TYPES and pos:
         return (True, "clicked") if _input.click_at(*pos) else (False, BLOCKED)
     for pid, iface, method in ((INVOKE_PATTERN_ID, "IUIAutomationInvokePattern", "Invoke"),

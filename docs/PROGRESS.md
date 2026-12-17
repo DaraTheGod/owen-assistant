@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **300 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-17 · Tests: **338 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -33,7 +33,7 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 | 6 | Click/type/search in the right in-app search box, never Windows search | ✅ done | b12c614 |
 | 8 | Multi-step actions: make a plan, do it step by step, ask when unsure | ✅ done — `plan_task` (owen/skills/planner.py): smart model plans ≤6 steps, a sub-agent runs each step with the same safety levels, stops on a question / stuck / declined 🔴; optional background job | 2030da7 |
 | 7 | Works in the installed app (not only when run from VS Code) | 🟡 built exe passes `Owen.exe --setup` (LLM, wake-word libs, speech model, transcript.txt); full voice run of the installed app still to be tested by the user | 241bf20 |
-| 9 | "Do anything I can do on my laptop, safely, ask back when unsure" | 🟡 the operator loop (`owen/skills/_operator.py`): picture of the front window with numbered controls → `control` model picks the action → real mouse/keyboard → looks again, until the goal is done. No app names, languages or button names hardcoded. Live-tested on a local page only; needs real use in Telegram/Spotify/etc. | see Git |
+| 9 | "Do anything I can do on my laptop, safely, ask back when unsure" | 🟡 the operator loop (`owen/skills/_operator.py`): picture of the front window with numbered controls → `control` model picks the action → real mouse/keyboard → looks again, until the goal is done. No app names, languages or button names hardcoded. Also hover, drag, window control, menus/popups, shortcuts; clicks avoid floating widgets. Live-tested on real YouTube (search, play, full screen, speed, back, video menu), Calculator and File Explorer; Telegram and Spotify not tested yet | see Git |
 | 10 | setup.exe installer (start with Windows + on/off toggle) | ✅ built: `dist\OwenSetup.exe` (~131 MB) via PyInstaller 6.22 + Inno Setup 6.7 (user install). Rebuild: `.venv\Scripts\pyinstaller packaging\owen.spec --noconfirm` then `ISCC.exe packaging\owen.iss` | see Git |
 
 ## Next steps, in order
@@ -41,9 +41,11 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **241bf20**. Local, not pushed: f954cc8, 4ff66bf, and the hearing/interrupt/speed commit.
+- Pushed up to: **241bf20**. Local, not pushed: f954cc8, 4ff66bf, 5be0ab3, and the covered-click/full-control commit.
 
 ## Known issues / notes
+- 2026-12-17: the NEXUS Island widget (always on top, top centre) lay over YouTube's search box and took Owen's clicks. Every operator click now checks which window would receive it (`_input.clear_point`), uses an uncovered spot of the control, or focuses/presses the control directly.
+- Operator, live: renaming a file in File Explorer asked for a "yes" before Enter, and that run was declined, so a finished rename is not tested. "Go back" on YouTube worked but took 17 s.
 - Talking over Owen (`owen/voice/aec.py`): echo canceller + detector. Tested with simulated voices and the laptop's real echo; needs the user's own voice. `voice.barge_in: false` turns it off. Confirm questions can't be interrupted; their yes/no uses local Whisper only.
 - Accepted commands, and for 90 s after talking other sentences, are sent as audio to the ears model (`voice.cloud_ears: false` = laptop only).
 - Over the monthly budget, screen control and cloud ears stop; the cheap brain keeps answering.

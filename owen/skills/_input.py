@@ -151,10 +151,76 @@ def close_shell_search() -> bool:
     return False
 
 
+def pid_of(hwnd: int) -> int:
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    return pid.value
+
+
+def same_app(h: int, hwnd: int) -> bool:
+    """Is h a window (menu, dialog, dropdown) of the app that owns hwnd? The taskbar and desktop share a process
+    with File Explorer but are not part of its windows."""
+    if h == hwnd:
+        return True
+    if pid_of(h) != pid_of(hwnd):
+        return False
+    buf = ctypes.create_unicode_buffer(64)
+    ctypes.windll.user32.GetClassNameW(wintypes.HWND(h), buf, 64)
+    return buf.value not in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW")
+
+
+def is_widget(hwnd: int) -> bool:
+    """A floating extra (dynamic island, desktop gadget, on-screen meter), not an app the user works in:
+    always on top, no title bar, and either a tool window or small."""
+    u = ctypes.windll.user32
+    style, ex = u.GetWindowLongW(wintypes.HWND(hwnd), -16), u.GetWindowLongW(wintypes.HWND(hwnd), -20)
+    if not ex & 0x8 or (style & 0xC00000) == 0xC00000:        # not topmost, or has a caption
+        return False
+    r = wintypes.RECT()
+    u.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
+    small = (r.right - r.left) * (r.bottom - r.top) < 0.4 * u.GetSystemMetrics(0) * u.GetSystemMetrics(1)
+    return bool(ex & 0x80) or small
+
+
+def window_at(x: int, y: int) -> int:
+    """The top-level window that would really receive a click at this screen point."""
+    u = ctypes.windll.user32
+    u.WindowFromPoint.argtypes = [wintypes.POINT]
+    u.WindowFromPoint.restype = wintypes.HWND
+    u.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    u.GetAncestor.restype = wintypes.HWND
+    h = u.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    return int(u.GetAncestor(h, 2) or 0) if h else 0
+
+
+def clear_point(hwnd: int, point: tuple[int, int],
+                rect: tuple[int, int, int, int] | None = None) -> tuple[tuple[int, int] | None, str]:
+    """Where to click so that it reaches hwnd's app: the point itself, else the nearest uncovered spot inside
+    rect. (None, name of what is in the way) when it is completely covered."""
+    def free(x: int, y: int) -> bool:
+        top = window_at(x, y)
+        return not top or same_app(top, hwnd)
+    if free(*point):
+        return point, ""
+    top = window_at(*point)
+    name = window_title(top)[:40] or process_name(top) or "another window"
+    if rect:
+        x1, y1, x2, y2 = rect
+        w, h = x2 - x1, y2 - y1
+        spots = [(x1 + round(w * fx), y1 + round(h * fy))
+                 for fx in (0.04, 0.12, 0.25, 0.4, 0.5, 0.6, 0.75, 0.88, 0.96) for fy in (0.5, 0.25, 0.8)]
+        spots.sort(key=lambda p: abs(p[0] - point[0]) + abs(p[1] - point[1]))
+        for s in spots:
+            if free(*s):
+                return s, name
+    return None, name
+
+
 def _usable(hwnd: int) -> bool:
     u = ctypes.windll.user32
     return bool(hwnd) and bool(u.IsWindowVisible(hwnd)) and bool(window_title(hwnd)) \
-        and not is_own_window(hwnd) and not is_console(hwnd) and not is_shell_search(hwnd)
+        and not is_own_window(hwnd) and not is_console(hwnd) and not is_shell_search(hwnd) \
+        and not is_widget(hwnd)
 
 
 def target_window() -> int:
@@ -300,6 +366,22 @@ def click_at(x: int, y: int, double: bool = False, right: bool = False) -> bool:
     if double:
         time.sleep(0.05)
         ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN), _mouse(MOUSEEVENTF_LEFTUP)) and ok
+    return ok
+
+
+def drag(x1: int, y1: int, x2: int, y2: int) -> bool:
+    """Press at one point, glide to the other, release (sliders, moving and selecting things)."""
+    u = ctypes.windll.user32
+    u.SetCursorPos(int(x1), int(y1))
+    time.sleep(0.1)
+    ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN))
+    try:
+        for i in range(1, 21):
+            time.sleep(0.015)
+            u.SetCursorPos(int(x1 + (x2 - x1) * i / 20), int(y1 + (y2 - y1) * i / 20))
+        time.sleep(0.1)
+    finally:
+        ok = _send(_mouse(MOUSEEVENTF_LEFTUP)) and ok
     return ok
 
 

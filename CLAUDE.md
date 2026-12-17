@@ -56,7 +56,7 @@ Don't upgrade pip. Don't read or print `.env`. Stop only processes you started.
 - Screen control: `owen/skills/_operator.py` is the look → act → check loop behind `computer_task`, `search_in_app` and
   clicks by description. Keep it general: no word lists per app or language. The model declares each action's `effect`;
   code also forces a confirm for sends/deletes/buys. `screen.py` = scroll/keys/instant click by name, `_input.py` = mouse/keys
-  (target window = app behind Owen, never Windows search), `ui.py` = screenshots, settings pages, tool registration.
+  (target window = app behind Owen, never Windows search or a floating widget; `clear_point` keeps clicks off widgets), `ui.py` = screenshots, settings pages, tool registration.
 - Voice: `stt.py` local Whisper (instant fixed commands, wake) → `ears.py` cloud model hears the audio + situation; `aec.py` lets the
   user interrupt; `tts.py` speaks sentence by sentence. Ctrl+Alt+O stops speech or the current task.
 - Packaging: `packaging/owen.spec` (PyInstaller) + `packaging/owen.iss` (Inno Setup).

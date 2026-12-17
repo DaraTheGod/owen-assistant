@@ -31,6 +31,27 @@ class FakeHands:
         self.log: list[tuple] = []
         self.focus = focused
 
+    cover = ""                                    # name of a widget lying on top of everything
+
+    def reach(self, view, pos, c):
+        return (None, self.cover) if self.cover else (pos, "")
+
+    def use(self, c, focus_only):
+        self.log.append(("focus" if focus_only else "invoke", c.name))
+        return c.el is not None
+
+    def hover(self, view, x, y):
+        self.log.append(("hover", x, y))
+        return ""
+
+    def drag(self, view, start, end):
+        self.log.append(("drag", start, end))
+        return ""
+
+    def window(self, view, action):
+        self.log.append(("window", action))
+        return ""
+
     def click(self, view, x, y, button="left", double=False):
         self.log.append(("click", x, y))
         return ""
@@ -258,3 +279,37 @@ async def test_does_not_reopen_the_site_it_is_already_on():
     o.ctx["tools"] = reg
     await o.run()
     assert o.did == []
+
+
+async def test_hover_drag_window_and_back():
+    hands = FakeHands()
+    slider = Control(50015, "Seek", (200, 60, 400, 80))
+    llm = FakeLLM(call("hover", {"n": 1}), call("drag", {"n": 1, "to_x": 290, "to_y": 20, "effect": "none"}),
+                  call("press_keys", {"keys": "alt+left", "effect": "none"}), call("window", {"action": "maximize"}), finish())
+    o = op(llm, Screen(*[view(slider, title=str(i)) for i in range(6)]), hands)
+    await o.run()
+    assert hands.log == [("hover", 300, 70), ("drag", (300, 70), (390, 70)), ("press", "alt", "left"), ("window", "maximize")]
+    assert o.did[-1] == "maximized the window"
+
+
+async def test_covered_controls_are_used_without_the_mouse():
+    """A floating widget lies over the whole control: focus/invoke it directly, never click the widget."""
+    hands = FakeHands(edit("Search", focused=True))
+    hands.cover = "Island"
+    llm = FakeLLM(call("type_text", {"n": 1, "text": "x", "field": "search", "submit": True, "effect": "none"}),
+                  call("click", {"x": 5, "y": 5, "effect": "none"}), finish("no", ok=False))
+    await op(llm, Screen(view(edit("Search", el=object())), view(edit("Search"), title="2")), hands).run()
+    assert hands.log == [("focus", "Search"), ("type", "x", True), ("press", "enter")]
+    assert "covered by 'Island'" in llm.calls[2][1][-2]["content"]
+
+
+def test_clear_point_moves_beside_the_widget(monkeypatch):
+    from owen.skills import _input
+    monkeypatch.setattr(_input, "window_at", lambda x, y: 2 if 774 <= x <= 1194 and y <= 60 else 1)
+    monkeypatch.setattr(_input, "pid_of", lambda h: h)
+    monkeypatch.setattr(_input, "window_title", lambda h: "Island")
+    box = (660, 34, 1206, 74)
+    assert _input.clear_point(1, (500, 54), box) == ((500, 54), "")
+    spot, name = _input.clear_point(1, (933, 54), box)
+    assert name == "Island" and spot and _input.window_at(*spot) == 1
+    assert _input.clear_point(1, (933, 30), (900, 20, 960, 50)) == (None, "Island")

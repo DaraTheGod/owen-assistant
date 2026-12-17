@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **429 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-18 · Tests: **445 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -46,6 +46,17 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 - **Mouse out of the way:** `owen/skills/_mouse.py`, after every tool that clicked: random spot off buttons, links and players; not when a menu
   is open, the magnifier is on or the user moved the mouse. Live: 8 of 8 off the buttons on a page full of them.
 - Not tested: the installed app with the profile, "Yes?" with the user's real voice in the room, mouse in a full-screen video.
+
+## Many things at once (2026-12-18)
+- **Background by itself:** work longer than `voice.background_after_seconds` (4 s) goes on while the user keeps talking; the result is told at
+  the next quiet moment ("back to your other question"), a background 🔴 question is asked then too, "stop" ends the latest job.
+  `core/request.py` (one `Request` per thing asked, own tool list), `app.py` (`_to_background`, `_has_news`, `_tell_news`). One mouse: screen jobs queue.
+- **Research you can watch:** `skills/_walk.py`: Owen's own window searches (DuckDuckGo: Google blocks automated browsers), opens, scrolls, goes
+  back, next site; the pages are read directly at the same time. `open_source` opens one for the user. Off: `skills.show_research: false`.
+- **Spotify:** `launch()` ran `spotify:search:` links as a shell command, so the search never opened; fixed. Play is pressed once (SOUND line).
+- Live (typed speech, real models): news + time + joke at once: answer after 12 s; two researches at once, no windows left; Spotify 12 s from
+  closed, 5-9 s when open, right song 3 of 3. About $0.01 per research.
+- Not tested: by voice in the room; two screen jobs queued; a background confirm live.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

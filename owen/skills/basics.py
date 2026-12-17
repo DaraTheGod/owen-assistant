@@ -8,7 +8,10 @@ from owen.skills.base import Tool, tool
 
 @tool("get_datetime", "Get the current local date and time.")
 def get_datetime() -> str:
-    return dt.datetime.now().strftime("%A %d %B %Y, %H:%M")
+    """Said the way people say it: it is also spoken as it is."""
+    n = dt.datetime.now()
+    end = "th" if 11 <= n.day <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(n.day % 10, "th")
+    return f"It's {n.hour % 12 or 12}:{n:%M %p} on {n:%A}, the {n.day}{end} of {n:%B %Y}."
 
 
 def setup(context: dict) -> list[Tool]:

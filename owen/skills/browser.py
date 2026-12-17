@@ -34,7 +34,7 @@ CARD_DIGITS = re.compile(r"^[\d\s-]{13,23}$")
 
 # ---------------------------------------------------------------- pure helpers (tested)
 def normalize_url(target: str) -> str:
-    """'gmail' -> known site, 'example.com' -> https://example.com, 'cheap flights' -> a Google search."""
+    """'gmail' -> known site, 'example.com' -> https://example.com, 'cheap flights' -> a web search."""
     t = target.strip()
     if re.match(r"^[a-z][a-z0-9+.-]*://", t, re.I):
         return t
@@ -43,7 +43,7 @@ def normalize_url(target: str) -> str:
         return web.SITES[key]
     if " " not in t and "." in t:
         return "https://" + t
-    return "https://www.google.com/search?q=" + urllib.parse.quote_plus(t)
+    return "https://duckduckgo.com/?q=" + urllib.parse.quote_plus(t)     # Google blocks an automated browser
 
 
 def looks_sensitive(*texts: str | None) -> bool:
@@ -74,15 +74,15 @@ class Browser:
         self._ctx: Any = None
         self._page: Any = None
         self._lock = asyncio.Lock()
+        self._opening = asyncio.Lock()            # one new window at a time, or they get mixed up
 
     async def page(self) -> Any:
         async with self._lock:
             if self._page is not None and not self._page.is_closed():
                 return self._page
             if self._ctx is not None:
-                pages = [p for p in self._ctx.pages if not p.is_closed()]
-                try:
-                    self._page = pages[-1] if pages else await self._ctx.new_page()
+                try:                              # not a window that a research is using
+                    self._page = await self._ctx.new_page()
                     return self._page
                 except Exception:              # the window was closed by hand: start over
                     self._ctx = None
@@ -95,8 +95,31 @@ class Browser:
                 kw["channel"] = "chrome"       # your installed Chrome, with Owen's own profile
             self._ctx = await self._pw.chromium.launch_persistent_context(str(self.profile), **kw)
             self._ctx.set_default_timeout(TIMEOUT_MS)
+            ctx = self._ctx
+
+            def gone(*_: Any) -> None:            # the last window was closed
+                if self._ctx is ctx:
+                    self._ctx = self._page = None
+            ctx.on("close", gone)
             self._page = self._ctx.pages[0] if self._ctx.pages else await self._ctx.new_page()
             return self._page
+
+    async def window(self) -> Any:
+        """A window of its own, so several jobs can browse side by side. The caller closes it."""
+        async with self._opening:
+            page = next((p for p in self._ctx.pages if not p.is_closed()), None) if self._ctx is not None else None
+            if page is None:                      # just started for this: use the empty window that comes with it
+                page, self._page = await self.page(), None
+                return await self._ready(page)
+            cdp = await self._ctx.new_cdp_session(page)
+            async with self._ctx.expect_page(timeout=TIMEOUT_MS) as info:
+                await cdp.send("Target.createTarget", {"url": "about:blank", "newWindow": True})
+            return await self._ready(await info.value)
+
+    async def _ready(self, page: Any) -> Any:
+        page.on("popup", lambda p: asyncio.ensure_future(p.close()))
+        await page.bring_to_front()
+        return page
 
     async def close(self) -> None:
         try:

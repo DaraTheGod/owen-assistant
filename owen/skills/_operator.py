@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from owen.core.safety import Safety, log_action
-from owen.skills import _ads, _input
+from owen.skills import _ads, _input, _player
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +76,7 @@ class View:
     image: str = ""                               # base64 JPEG, "" when it couldn't be taken
     size: tuple[int, int] = (0, 0)
     ad: bool = False                              # a video's ad is playing
+    sound: str = ""                               # what is playing now, in any app
 
     def to_screen(self, x: float, y: float) -> tuple[int, int]:
         return self.rect[0] + round(x * self.scale), self.rect[1] + round(y * self.scale)
@@ -83,6 +84,7 @@ class View:
     def describe(self) -> str:
         lines = [f"Window in front: {self.title or '(none)'} [{self.process}]. "
                  f"Picture size {self.size[0]}x{self.size[1]}. Controls:"]
+        lines.insert(0, f"SOUND: {self.sound} is playing." if self.sound else "SOUND: nothing is playing.")
         if self.ad:
             lines.insert(0, "AN AD IS PLAYING before the chosen video. It is being skipped for you as soon as that is possible. "
                             "If the goal needs the video itself (its settings, its picture), call wait; if not, carry on.")
@@ -279,6 +281,7 @@ def observe() -> View:
     if _SECRET_FILE.search(v.title):              # keys and passwords are never photographed or sent anywhere
         v.title = "(a private file; its content is hidden from you. Open the app you need with open_app)"
         return v
+    v.sound = _player.now_playing()
     if "youtube" in v.title.lower():
         v.ad = _ads.showing(hwnd)
         if v.ad:
@@ -497,6 +500,10 @@ position and text in any language. Then call the next action. After it you get a
   more results to open), go there and read_page again until you have what the goal needs. If read_page gives little,
   scroll and read again.
 - You may call several actions at once only when the later ones don't depend on seeing the result.
+- A play button is a switch: pressing it, or another play button, again STOPS the music. The SOUND line tells what is
+  really playing; the picture may lag behind. When the right thing plays, finish; don't press play again.
+- Before you click, be sure the control does what this step needs: read its name and its place (a button in a song's row is
+  for that song, the bar at the bottom is for what plays now). If two look alike, take the one next to the thing you want.
 - If an action changed nothing, don't repeat it: try another control, a shortcut, scrolling, or wait.
 - Close popups, ads and cookie banners that are in the way (reject optional cookies).
 - A video may start with an ad (an advertiser's name or link, "sponsored", a skip button or countdown on the player).
@@ -526,6 +533,10 @@ def _attr(o: Any, k: str, d: Any = None) -> Any:
     return o.get(k, d) if isinstance(o, dict) else getattr(o, k, d)
 
 
+_SOUND_GOAL = re.compile(r"\b(play|playing|song|music|listen|video|album|playlist|podcast)\b", re.I)
+_PLAY = re.compile(r"^\W*(play|pause|resume)\b", re.I)
+
+
 class Operator:
     def __init__(self, context: dict, goal: str, earlier: str = "", *, hands: Hands | None = None,
                  look: Callable[[], View] = observe, settle_fn: Callable[[], None] = settle,
@@ -542,6 +553,9 @@ class Operator:
         self.draft = ""                           # typed but not sent yet (never logged)
         self.reading = False                      # the last round read a page
         self.ad_seen = False                      # already waited for the ad in front of the video
+        self.sound_on = _SOUND_GOAL.search(goal) is not None
+        self.started = False                      # a click of ours made it play, and nobody has been warned yet
+        self.playing: Callable[[], str] = _player.now_playing
 
     # ------------------------------------------------------------ the loop
     async def run(self) -> str:
@@ -701,13 +715,28 @@ class Operator:
         if not await self._allowed(a, f"Click '{label}' in {self.view.title[:50]}", commits):
             return "DECLINED by the user."
         button = str(a.get("button") or "left")
+        plays = self.sound_on and button == "left"
+        if plays and self.started and _PLAY.search(label):
+            if sound := await asyncio.to_thread(self.playing):
+                self.started = False              # say it once; if the wrong thing plays, the next click goes through
+                return (f"Error: not clicked. {sound} is already playing because of your last click, and this button would stop "
+                        "it. If that is what the goal asks for, finish. Only if it is the wrong one, choose the right one.")
         spot, cover = await asyncio.to_thread(self.hands.reach, self.view, pos, c)
         if spot is None:
             if button == "left" and c and await asyncio.to_thread(self.hands.use, c, False):
                 return self._done(f"clicked '{label}'")
             return f"Error: that spot is covered by {cover!r}, a window of another program. Use another way."
         err = await asyncio.to_thread(self.hands.click, self.view, *spot, button, bool(a.get("double")))
-        return f"Error: {err}." if err else self._done(f"clicked '{label}'")
+        if err:
+            return f"Error: {err}."
+        done = self._done(f"clicked '{label}'")
+        if plays and not self.view.sound and (_PLAY.search(label) or a.get("double")):
+            for _ in range(8):                    # a song takes a moment to start: don't mistake that for a miss
+                await asyncio.sleep(0.4)
+                if sound := await asyncio.to_thread(self.playing):
+                    self.started = True
+                    return f"ok. Now playing: {sound}."
+        return done
 
     async def _type(self, a: dict) -> str:
         text = str(a.get("text") or "")
@@ -906,11 +935,21 @@ def _drop_old_pictures(messages: list[dict]) -> None:
 _lock = asyncio.Lock()                            # one pair of hands: never two tasks at once
 
 
+def busy() -> bool:
+    """Is a job using the mouse and the keyboard?"""
+    return _lock.locked()
+
+
+async def free() -> None:
+    """Wait until nobody is using them."""
+    async with _lock:
+        pass
+
+
 async def operate(context: dict, goal: str, **kw: Any) -> str:
-    """Do `goal` on the screen. If the last task stopped to ask something, this continues it."""
+    """Do `goal` on the screen, after the job that has the mouse now. If the last task stopped to ask something, this
+    continues it."""
     from owen.llm.client import AllModelsFailed, BudgetExceeded
-    if _lock.locked():
-        return "I'm still working on something on the screen. Say stop, or wait a moment."
     async with _lock:
         last = context.get("operator_last") or {}
         earlier = ""

@@ -114,9 +114,12 @@ def start_apps() -> dict[str, str]:
     return apps
 
 
+_LINK = re.compile(r"[a-z][a-z0-9+.-]+:", re.I)
+
+
 def launch(target: str) -> None:
     """Open an exe, shortcut or URI the way double-clicking would."""
-    if target.endswith(":") or "://" in target or target.startswith("ms-"):
+    if _LINK.match(target):                       # "spotify:search:x", "ms-settings:", "https://..."; not "C:\\x"
         os.startfile(target)
     elif target.endswith((".exe", ".lnk")) or Path(target).exists():
         try:

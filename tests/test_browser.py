@@ -94,7 +94,7 @@ def test_normalize_url() -> None:
     assert br.normalize_url("gmail") == br.web.SITES["gmail"]
     assert br.normalize_url("example.com") == "https://example.com"
     assert br.normalize_url("https://x.org/a?b=1") == "https://x.org/a?b=1"
-    assert br.normalize_url("cheap flights") == "https://www.google.com/search?q=cheap+flights"
+    assert br.normalize_url("cheap flights") == "https://duckduckgo.com/?q=cheap+flights"
 
 
 def test_card_and_sensitive_detection() -> None:

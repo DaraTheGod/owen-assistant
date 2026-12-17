@@ -105,6 +105,23 @@ class TaskManager:
         self._trim()
         return job
 
+    def adopt(self, title: str, work: asyncio.Task) -> BgTask:
+        """List work that is already running. Whoever handed it over reports the result itself."""
+        job = BgTask(next(self._ids), title.strip() or "task", task=work)
+
+        def ended(t: asyncio.Task) -> None:
+            job.finished = time.time()
+            if t.cancelled():
+                job.status = "cancelled"
+            elif t.exception():
+                job.status, job.result = "failed", type(t.exception()).__name__
+            else:
+                job.status, job.result = "done", str(t.result() or "").strip()
+        work.add_done_callback(ended)
+        self.jobs[job.id] = job
+        self._trim()
+        return job
+
     async def _run(self, job: BgTask, factory) -> None:
         try:
             out = await factory()

@@ -1,6 +1,7 @@
 """Tool plug-in base. Skills are modules in skills/ that expose a TOOLS list."""
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import logging
@@ -11,6 +12,19 @@ from typing import Any, Awaitable, Callable
 from owen.core.safety import Safety
 
 log = logging.getLogger(__name__)
+
+
+# Plain functions of these modules talk to Windows and take a moment: they run on a thread, so Owen can go on listening.
+THREADED = {"owen.skills.web", "owen.skills.system", "owen.skills._ads", "owen.skills.search"}
+
+
+def _on_thread(fn: Callable[..., Any], args: dict) -> Any:
+    try:
+        import comtypes
+        comtypes.CoInitialize()                   # needed once per thread for the volume and the screen
+    except Exception:  # noqa: BLE001
+        pass
+    return fn(**args)
 
 
 @dataclass
@@ -40,6 +54,8 @@ class Tool:
         return redact(args) if redact else self.summary(args)
 
     async def run(self, args: dict) -> Any:
+        if getattr(self.fn, "__module__", "") in THREADED and not inspect.iscoroutinefunction(self.fn):
+            return await asyncio.to_thread(_on_thread, self.fn, args)
         result = self.fn(**args)
         if inspect.isawaitable(result):
             result = await result

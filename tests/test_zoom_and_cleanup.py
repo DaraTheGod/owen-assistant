@@ -48,5 +48,5 @@ async def test_stuck_on_screen_hands_over_to_the_whole_agent(monkeypatch) -> Non
     ctx: dict = {"llm": FakeLLM(), "tools": ToolRegistry()}
     t = next(t for t in ui.setup(ctx) if t.name == "computer_task")
     assert (await t.run({"goal": "do it"})).startswith("Found another way.")
-    ctx["in_task"] = True                         # the agent itself gets the plain truth, not itself again
+    planner.IN_TASK.set(True)                     # the agent itself gets the plain truth, not itself again
     assert (await t.run({"goal": "do it"})).startswith("I'm stuck")

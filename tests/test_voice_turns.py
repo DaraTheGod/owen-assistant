@@ -4,6 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import asyncio
+import threading
 
 import numpy as np
 import pytest
@@ -100,7 +101,7 @@ class Stt:
 def owen(memory, heard: str, better: str, **voice) -> Owen:
     o = Owen.__new__(Owen)
     o.cfg, o.memory, o.stt, o.llm = {"voice": voice}, memory, Stt(heard), FakeLLM(reply(better))
-    o.router = Router()
+    o.router, o.attention = Router(), threading.Event()
 
     class Bus:
         state = State.IDLE

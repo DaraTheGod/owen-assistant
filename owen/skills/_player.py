@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 log = logging.getLogger(__name__)
@@ -24,6 +25,13 @@ def _is_playing(session: Any) -> bool:
 
 def _run(job: Callable[[], Any], default: Any) -> Any:
     try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:                                         # called on the main loop: it needs a thread of its own
+        with ThreadPoolExecutor(1) as pool:
+            return pool.submit(_run, job, default).result()
+    try:
         return asyncio.run(asyncio.wait_for(job(), 2))
     except Exception as e:  # noqa: BLE001 - sound is a nicety: never break listening over it
         log.info("media players unavailable: %s", type(e).__name__)
@@ -35,6 +43,21 @@ def playing() -> list[str]:
     async def job() -> list[str]:
         return [s.source_app_user_model_id for s in await _sessions() if _is_playing(s)]
     return _run(job, [])
+
+
+def now_playing() -> str:
+    """"'End of Beginning' by Djo (Spotify)", or "" when nothing plays."""
+    async def job() -> str:
+        for s in await _sessions():
+            if _is_playing(s):
+                app = s.source_app_user_model_id.split("!")[-1].removesuffix(".exe")
+                try:
+                    p = await s.try_get_media_properties_async()
+                    return f"{p.title!r}" + (f" by {p.artist}" if p.artist else "") + f" ({app})"
+                except Exception:  # noqa: BLE001 - the player doesn't say what
+                    return f"something in {app}"
+        return ""
+    return _run(job, "")
 
 
 def pause() -> list[str]:

@@ -230,8 +230,9 @@ def setup(context: dict) -> list[Tool]:
             job = jobs.start(f"Computer task: {goal[:40]}", lambda: run_task(context, goal))
             return f"Working on it in the background (task {job.id}). I'll tell you when it's done."
         result = await run_task(context, goal)
-        if not context.get("in_task") and result.startswith(("I'm stuck", "That took too long", "I couldn't finish")):
-            from owen.skills import planner       # don't give up: think, look up how, try another way
+        from owen.skills import planner
+        if not planner.IN_TASK.get() and result.startswith(("I'm stuck", "That took too long", "I couldn't finish")):
+            # don't give up: think, look up how, try another way
             return await planner.run_task(context, goal, f"A first try on the screen ended like this: {result}")
         return result
 
@@ -256,6 +257,5 @@ def setup(context: dict) -> list[Tool]:
              "happens inside an app or page: find, select, play, open a chat, write a message, fill a form, "
              "change a setting. It asks the user itself before sending, deleting or buying.",
              {"goal": {"type": "string", "description": "The complete goal in one go, with every detail the user "
-                       "gave and what 'it' or 'that' refers to. Not a list of clicks."},
-              "background": {"type": "boolean"}})(task_t),
+                       "gave and what 'it' or 'that' refers to. Not a list of clicks."}})(task_t),
     ]

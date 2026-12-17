@@ -150,6 +150,29 @@ def play_on_spotify(query: str) -> str:
     return f"Searching Spotify for {query}. Pick a result and it'll play."
 
 
+def app_window(process: str) -> int:
+    from owen.skills import _input
+    return next((h for h, _ in _win.windows() if _input.process_name(h).lower() == process), 0)
+
+
+def bring_up(process: str, again: str = "", seconds: float = 20) -> bool:
+    """Wait for an app's own window and put it in front. An app that had to start first forgets what it was asked
+    to show, so `again` is opened once more when it is up."""
+    hwnd, cold, end = app_window(process), False, time.monotonic() + seconds
+    while not hwnd and time.monotonic() < end:
+        cold = True
+        time.sleep(0.3)
+        hwnd = app_window(process)
+    if not hwnd:
+        return False
+    if cold and again:
+        from owen.skills import system
+        time.sleep(2.0)                           # its window is there before it listens
+        system.launch(again)
+    _win.focus(app_window(process) or hwnd)
+    return True
+
+
 def web_search(query: str) -> str:
     open_in_chrome("https://www.google.com/search?q=" + urllib.parse.quote_plus(query))
     return f"Searching for {query}."
@@ -205,26 +228,41 @@ def setup(context: dict) -> list[Tool]:
     def weather_tool(city: str = "") -> str:
         return weather(city, cfg.get("weather_city", ""), cfg.get("units", "metric"))
 
+    async def youtube_tool(query: str, new: bool = False) -> str:
+        """Same here: a list of results is not a playing video."""
+        out = await asyncio.to_thread(play_on_youtube, query, new)
+        if out.startswith("Searching YouTube") and context.get("llm"):
+            from owen.skills._operator import operate
+            await asyncio.sleep(1.5)
+            return await operate(context, f"YouTube shows the search results for '{query}'. Start playing the best match and "
+                                          "check that it is playing.")
+        return out
+
     async def spotify_tool(query: str) -> str:
         """Search, then really press play: showing the results is only half the job."""
         out = await asyncio.to_thread(play_on_spotify, query)
         if not query.strip() or not context.get("llm"):
             return out
         from owen.skills._operator import operate
-        await asyncio.sleep(2.0)
-        return await operate(context, f"Spotify is open on a search for '{query}'. Start playing the best match and "
-                                      "check that it is playing.")
+        where = "Spotify"
+        if "web player" not in out and await asyncio.to_thread(bring_up, "spotify.exe",
+                                                               f"spotify:search:{urllib.parse.quote(query.strip())}"):
+            where = "The Spotify desktop app (its window may be named after a song)"
+        await asyncio.sleep(1.5)
+        return await operate(context, f"{where} is open on a search for '{query}'. Start playing the best match and "
+                                      "check that it is playing. Stay in this window; don't open another one.")
 
     return [
         tool("open_website", "Open a website by name or URL (reuses an open window; new=true for a new tab).",
              {"site": {"type": "string"}, "new": {"type": "boolean"}})(open_website),
         tool("play_on_youtube", "Play the first YouTube video for a query, in the open YouTube tab "
              "(new=true for a new tab).",
-             {"query": {"type": "string"}, "new": {"type": "boolean"}})(play_on_youtube),
+             {"query": {"type": "string"}, "new": {"type": "boolean"}})(youtube_tool),
         tool("skip_ad", "Skip the ad on YouTube now, or as soon as it can be skipped.", {})(_ads.skip_now),
         tool("play_on_spotify", "Find a song, artist or playlist in Spotify and play it.",
              {"query": {"type": "string"}})(spotify_tool),
-        tool("web_search", "Open a Google search in the browser for the user to look at.",
+        tool("web_search", "Only opens the Google results page for the user to read themselves; nothing is read or answered. Use it only when "
+             "they ask to open Google. To search and find something out, use research.",
              {"query": {"type": "string"}})(web_search),
         tool("weather", "Current weather and today's forecast. city is optional (defaults to home).",
              {"city": {"type": "string"}})(weather_tool),

@@ -57,6 +57,8 @@ Don't upgrade pip. Don't read or print `.env`. Stop only processes you started.
   clicks by description. Keep it general: no word lists per app or language. The model declares each action's `effect`;
   code also forces a confirm for sends/deletes/buys. `screen.py` = scroll/keys/instant click by name, `_input.py` = mouse/keys
   (target window = app behind Owen, never Windows search or a floating widget; `clear_point` keeps clicks off widgets), `ui.py` = screenshots, settings pages, tool registration.
+- Many at once: each thing asked is a `Request` (`core/request.py`, ContextVar `CURRENT`); after 4 s `app.py` lets it go on in the background. Only the
+  conversation loop uses the mic and the voice (`attention` = news or a question waits). `_walk.py` = the research window.
 - Whole goals: `do_task` (`planner.py`) runs the harness in `_worker.py`: facts -> plan -> tools -> check -> finish. `files.py` = file tools.
 - Voice: `stt.py` local Whisper (instant fixed commands, wake) → `ears.py` cloud model hears the audio + situation; `aec.py` lets the
   user interrupt; `tts.py` speaks sentence by sentence. Ctrl+Alt+O stops speech or the current task.

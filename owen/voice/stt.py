@@ -81,11 +81,12 @@ def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, s
                      min_rms: float = 0.015, on_level: Callable[[float], None] | None = None,
                      cancel: Callable[[], bool] | None = None, end_ratio: float = 0.6,
                      complete: Callable[[np.ndarray], bool | float] | None = None,
-                     check_after_s: float = 0.5) -> np.ndarray | None:
+                     check_after_s: float = 0.5, give_way: Callable[[], bool] | None = None) -> np.ndarray | None:
     """Blocking. Waits up to start_timeout_s for speech, then records until the user has been quiet long enough
     (see patience) or max_s. Soft trailing words still count as sound (end threshold = min_rms * end_ratio), so
     the end of a sentence isn't clipped. `complete` is asked once per pause whether what was said so far is already
     a whole command: True = stop now, a number = that many seconds of quiet are enough, False = keep waiting.
+    `give_way` ends the waiting, but never cuts off someone who has begun to speak.
     Returns float32 audio, or None if nobody spoke."""
     frame_s = FRAME / RATE
     frames: list[np.ndarray] = []
@@ -98,6 +99,8 @@ def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, s
     preroll: list[np.ndarray] = []
     while True:
         if cancel and cancel():
+            return None
+        if give_way and not started and give_way():
             return None
         f = mic.read(timeout=0.5)
         now = time.monotonic() - t0

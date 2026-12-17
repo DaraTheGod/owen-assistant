@@ -77,6 +77,7 @@ voice:
   start_timeout_seconds: 5
   follow_up_seconds: 8    # after replying, keep listening this long without the wake word
   chat_follow_up_seconds: 14  # ...and this long when Owen asked something or you are just talking
+  background_after_seconds: 4  # work that takes longer goes on in the background while you keep talking; 0 = always wait
   spoken_ack: true        # say only "Owen": he answers "Yes?" in many ways; false = a soft sound
   min_speech_rms: 0.01    # raise if background noise triggers recording; lower if Owen never hears you
   echo_tail_seconds: 0.45 # stay deaf this long after Owen speaks (raise if it hears itself)
@@ -88,6 +89,7 @@ voice:
 skills:
   weather_city: ""        # default city for weather; empty = guess from your IP address
   units: metric           # metric (°C, km/h) or imperial (°F, mph)
+  show_research: true     # open a browser window where you can watch Owen search and read
   router_fast_path: true  # simple commands (volume, open app, timers...) skip the AI entirely
   # Google Calendar: Settings > your calendar > "Secret address in iCal format". Put the link
   # in .env as CALENDAR_ICS=... (it is private). Empty = no calendar in the briefing.

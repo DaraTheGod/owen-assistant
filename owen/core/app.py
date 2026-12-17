@@ -12,6 +12,7 @@ from typing import Any, Callable
 from owen.core import phrases
 from owen.core.config import DATA, ROOT
 from owen.core.events import EventBus
+from owen.core.request import CURRENT, Request, in_background
 from owen.core.safety import is_yes
 from owen.core.state import State, StateBus
 from owen.core.tasks import TaskManager, TaskScheduler
@@ -152,6 +153,7 @@ def announce_text(title: str, status: str, result: str) -> str:
 
 class Owen:
     profile: Profile | None = None
+    _latest: Request | None = None               # what the user asked last
 
     def __init__(self, cfg: dict, bus: StateBus | None = None) -> None:
         self.cfg = cfg
@@ -190,6 +192,11 @@ class Owen:
         self.voice_mode = False
         self.agent = Agent(self.llm, self.tools, self.memory, cfg, confirm=self.confirm, notify=self.notify)
         self.agent.profile = self.profile
+        self.agent.jobs = self.jobs
+        self._jobs_open: list[Request] = []  # requests that went to the background
+        self._news: list[tuple[str, Request]] = []              # their results, not told yet
+        self._asks: list[tuple[str, Any]] = []                  # their questions: (action, future answer)
+        self.attention = threading.Event()   # news or a question is waiting for a quiet moment
         self.stopping = threading.Event()
         self.mic_muted = threading.Event()   # user toggle from the tray
         self.ptt = threading.Event()         # push-to-talk pressed
@@ -277,6 +284,12 @@ class Owen:
 
     async def notify(self, text: str) -> None:
         """🟡 tools: say what we're about to do."""
+        req = CURRENT.get()
+        if in_background():                  # the user is busy with something else: don't talk into it
+            print(f"  · {text}")
+            return
+        if req:
+            req.said = True
         if self.voice_mode:
             await self.say(text, State.SPEAKING)
             self.bus.set(State.THINKING)
@@ -288,6 +301,21 @@ class Owen:
         if not self.voice_mode:
             ans = await asyncio.to_thread(input, f"owen> {summary} {phrases.pick('confirm')} [yes/no] ")
             return is_yes(ans)
+        req = CURRENT.get()
+        if req and req.detached:             # ask when the user isn't in the middle of something, and say what it's about
+            answer = asyncio.get_running_loop().create_future()
+            self._asks.append((f"About {req.text[:80]!r}: {summary}", answer))
+            self.attention.set()
+            return await answer
+        if req:
+            req.busy = True
+        try:
+            return await self._ask(summary)
+        finally:
+            if req:
+                req.busy = False
+
+    async def _ask(self, summary: str) -> bool:
         self.bus.set(State.CONFIRMING)
         prompt = f"{summary} {phrases.pick('confirm')}"
         try:
@@ -411,7 +439,8 @@ class Owen:
         ahead = state == State.LISTENING
         audio = await asyncio.to_thread(
             self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 20),
-            start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.01), 
+            start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.01),
+            give_way=self.attention.is_set if state == State.LISTENING else None,
             complete=lambda a: self._whole_command(a, ahead))
         self.bus.level(0.0)
         if audio is None:
@@ -548,6 +577,8 @@ class Owen:
             if self.ptt.is_set():
                 self.ptt.clear()
                 return True
+            if self.attention.is_set():
+                return True
             frame = self.mic.read(timeout=0.2)
             if frame is None or self.mic_muted.is_set() or self.wake is None:
                 continue
@@ -629,7 +660,7 @@ class Owen:
         audio = wait_for_name(
             self.mic, self.stt, found=self.hush.quiet, still_on=lambda: bool(_player.playing()), on_level=self._track_level,
             min_rms=self.vcfg.get("min_speech_rms", 0.01),
-            cancel=lambda: self.ptt.is_set() or self.stopping.is_set() or self.mic_muted.is_set())
+            cancel=lambda: self.ptt.is_set() or self.stopping.is_set() or self.mic_muted.is_set() or self.attention.is_set())
         if audio is None:
             return None
         text = self.stt.transcribe(audio)
@@ -655,6 +686,8 @@ class Owen:
             if self.ptt.is_set():
                 self.ptt.clear()
                 return ""
+            if self.attention.is_set():
+                return ""
             if self.mic_muted.is_set():
                 self.mic.read(timeout=0.2)
                 continue
@@ -665,7 +698,7 @@ class Owen:
                 continue
             audio = record_utterance(
                 self.mic, silence_s=0.8, max_s=8, start_timeout_s=5, min_rms=v.get("min_speech_rms", 0.01),
-                on_level=self._track_level,
+                on_level=self._track_level, give_way=self.attention.is_set,
                 cancel=lambda: self.ptt.is_set() or self.stopping.is_set() or self.mic_muted.is_set())
             self._report_level()
             if audio is None:
@@ -731,19 +764,87 @@ class Owen:
         else:
             await asyncio.to_thread(beep, "wake", self.vcfg.get("output_device"))
 
-    def _patience(self, reply: str) -> float:
+    # ---------- more than one thing at a time ----------
+    async def _finished_soon(self, req: Request) -> bool:
+        """Wait for a request, but not longer than a few quiet seconds. False = let it go on in the background."""
+        limit, since = float(self.vcfg.get("background_after_seconds", 4)), time.monotonic()
+        while True:
+            done, _ = await asyncio.wait({req.work}, timeout=0.2)
+            if done:
+                return True
+            if req.busy or self._speech.locked():          # asking or telling something: that time doesn't count
+                since = time.monotonic()
+            elif limit > 0 and time.monotonic() - since > limit:
+                return False
+
+    def _to_background(self, req: Request) -> None:
+        req.detached = True
+        job = self.jobs.adopt(req.text[:70], req.work)
+        self._jobs_open.append(req)
+        self.memory.add_turn("assistant", "I'm working on that in the background and will tell you when it's done.")
+        log.info("goes on in the background (task %d): %s", job.id, req.text[:80])
+        req.work.add_done_callback(lambda _: self._has_news(req))
+
+    def _has_news(self, req: Request) -> None:
+        if req in self._jobs_open:
+            self._jobs_open.remove(req)
+        if req.work.cancelled() or self.stopping.is_set():
+            return
+        if req.work.exception():
+            log.error("background request failed", exc_info=req.work.exception())
+            reply = phrases.pick("failed")
+        else:
+            reply = str(req.work.result() or "")
+        if decides_sound(req.tools):
+            self.hush.forget()
+        log.info("background result (%.0f s): %s", time.monotonic() - req.started, reply[:200])
+        print(f"owen> {reply}")
+        self.bus.notify(reply[:200])
+        if reply and not quiet_ack(req.text, reply, req.tools, set(self.vcfg.get("silent_tools") or SILENT_TOOLS)):
+            self._news.append((reply, req))
+            self.attention.set()
+
+    async def _tell_news(self) -> str:
+        """Say what came in from the background: first its questions, then one result. Returns what was said."""
+        said = ""
+        while self._asks:
+            summary, answer = self._asks.pop(0)
+            if not answer.done():                # cancelled meanwhile
+                yes = await self._ask(summary)
+                if not answer.done():
+                    answer.set_result(yes)
+        if self._news:
+            said, req = self._news.pop(0)
+            if req is not self._latest:          # they asked other things since: say that this is the earlier one
+                said = f"{phrases.pick('back_to')} {said}"
+            await self.say(said)
+        if not self._news and not self._asks:
+            self.attention.clear()
+        return said
+
+    def _stop_background(self) -> bool:
+        """"Stop" with nothing else going on ends the job started last."""
+        if not self._jobs_open:
+            return False
+        req = self._jobs_open.pop()
+        req.work.cancel()
+        log.info("stopped in the background: %s", req.text[:80])
+        return True
+
+    def _patience(self, reply: str, did_something: bool = True) -> float:
         """How long to keep listening after a reply: longer when he asked something or you two are just talking."""
         short = float(self.vcfg.get("follow_up_seconds", 8))
-        talking = reply.rstrip().endswith("?") or not self.agent.tools_run
+        talking = reply.rstrip().endswith("?") or not did_something
         return max(short, float(self.vcfg.get("chat_follow_up_seconds", 14))) if short > 0 and talking and not self.hush.paused else short
 
-    async def conversation(self, first: str = "", called: bool = False) -> None:
+    async def conversation(self, first: str = "", called: bool = False, news: bool = False) -> None:
         """One wake: listen, answer, then keep listening for follow-ups without the wake word.
-        `first` is a command already spoken together with the wake phrase; `called` = only the name was said."""
+        `first` is a command already spoken together with the wake phrase; `called` = only the name was said;
+        `news` = nobody spoke, a background job has something to tell or ask."""
         from owen.voice.audio import beep
         from owen.voice.interrupt import is_stop
         v = self.vcfg
-        if not first:
+        if not first and not news:
             await self._answer_call(called)
         if not self.interrupted:                 # else your first words are waiting in there
             self.mic.clear()
@@ -752,6 +853,9 @@ class Owen:
         media_on = False          # media just started: only act on command-like speech
         deadline = 0.0
         while not self.stopping.is_set():
+            if self.attention.is_set() and not first:
+                timeout = self._patience(await self._tell_news())
+                media_on = False
             if first:
                 text, first = first, ""
                 self.bus.set(State.THINKING)
@@ -766,6 +870,11 @@ class Owen:
                     text = await self.listen(start_timeout=timeout)
             if not text and self.interrupted:    # you cut him off but the words were lost: keep listening
                 self.interrupted = False
+                continue
+            if not text and self.attention.is_set():
+                continue
+            if text and is_stop(text) and not self.interrupted and self._stop_background():
+                await self.say(phrases.pick("stopped"))
                 continue
             if text and is_stop(text) and self.interrupted:
                 log.info("quiet now: %r", text)  # nothing to answer, just listen
@@ -783,14 +892,30 @@ class Owen:
             rest = split_wake(text)
             if rest:
                 text = rest
-            self.agent.tools_run.clear()
-            self._work = asyncio.create_task(self.handle(text))
+            req = self._latest = Request(text)
+
+            async def work(req: Request = req) -> str:
+                CURRENT.set(req)                 # this request's own list of tools, also in everything it starts
+                return await self.handle(req.text)
+            self._work = req.work = asyncio.create_task(work())
             done = threading.Event()
             ear = asyncio.create_task(asyncio.to_thread(self._hear_stop, done)) if v.get("barge_in", True) else None
             try:
+                if not await self._finished_soon(req):
+                    self._to_background(req)
+                    self._work = None
+                    done.set()
+                    if not req.said:
+                        await self.say(phrases.pick("working"))
+                    if ear:
+                        await ear
+                    timeout = v.get("follow_up_seconds", 8)
+                    media_on = starts_media(req.tools) and not self.interrupted
+                    deadline = time.monotonic() + timeout
+                    continue
                 reply = await self._work
             except asyncio.CancelledError:
-                if not self._work.cancelled() or self.stopping.is_set():
+                if not req.work.cancelled() or self.stopping.is_set():
                     raise
                 done.set()
                 log.info("stopped by the user")
@@ -798,11 +923,11 @@ class Owen:
                 continue
             finally:
                 done.set()
-            if decides_sound(self.agent.tools_run):
+            if decides_sound(req.tools):
                 self.hush.forget()
             silent = set(v.get("silent_tools") or SILENT_TOOLS)
             again = False
-            if v.get("silent_actions", True) and quiet_ack(text, reply, self.agent.tools_run, silent):
+            if v.get("silent_actions", True) and quiet_ack(text, reply, req.tools, silent):
                 print(f"owen> {reply}  (chime only)")
                 log.info("owen (quiet): %s", reply)
                 await asyncio.to_thread(beep, "done", v.get("output_device"))
@@ -812,10 +937,10 @@ class Owen:
                 await self.say(reply)
             if ear:
                 await ear                        # it must not take the first words of the next command
-            timeout = self._patience(reply)
+            timeout = self._patience(reply, bool(req.tools))
             if timeout <= 0:
                 break
-            media_on = (again or starts_media(self.agent.tools_run)) and not self.interrupted
+            media_on = (again or starts_media(req.tools)) and not self.interrupted
             deadline = time.monotonic() + timeout
 
     async def run_voice(self) -> None:
@@ -846,7 +971,7 @@ class Owen:
         try:
             while not self.stopping.is_set():
                 first, called = "", False
-                if just_started:
+                if just_started and not self.attention.is_set():
                     just_started = False
                 elif self.wake is None and self.vcfg.get("spoken_wake_fallback", True):
                     got = await asyncio.to_thread(self._spoken_wake)
@@ -855,9 +980,13 @@ class Owen:
                     first, called = got, got == ""
                 elif not await asyncio.to_thread(self._wait_for_wake):
                     break
+                news = not first and self.attention.is_set()
                 try:
-                    await asyncio.to_thread(self.hush.quiet)      # the hotkey or a wake word got us here
-                    await self.conversation(first, called)
+                    await asyncio.to_thread(self.hush.quiet)      # the hotkey, a wake word or news got us here
+                    for r in self._jobs_open:
+                        if decides_sound(r.tools):                # music a job is starting right now stays
+                            self.hush.forget()
+                    await self.conversation(first, called, news)
                     self.last_talk_end = time.monotonic()
                 except Exception:  # noqa: BLE001
                     log.exception("conversation failed")

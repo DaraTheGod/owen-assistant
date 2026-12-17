@@ -9,10 +9,11 @@ import re
 from typing import Any, Awaitable, Callable
 
 from owen.core import phrases
+from owen.core.request import CURRENT
 from owen.core.safety import Safety, log_action
 from owen.llm.client import AllModelsFailed, BudgetExceeded, ChatBackend
 from owen.memory.store import MemoryStore
-from owen.skills import _mouse
+from owen.skills import _mouse, _operator
 from owen.skills.base import ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ Your replies are SPOKEN aloud, so:
 - If computer_task comes back with a question and the user answers, call computer_task again with the answer and the original goal.
 - You are an agent, not a remote control. When the user names a result ("find me ... and put it in a file", "get this ready", "tidy up", "compare and tell me", "fix it"), or the request needs different kinds of steps, hand the WHOLE goal to do_task at once, with what you know from the conversation in `about`. It plans, uses all the tools, checks its work and comes back with the finished result. Never make the user spell out the steps, and never answer with a plan or instructions for them to follow.
 - Two apps, or making something in an app (a poster, a table, a note with a result you must work out first), is do_task, not computer_task.
+- You can do several things at the same time. Different jobs in one sentence ("look up flights, and make me a packing list, and play some music") are separate tool calls in the SAME step: they run side by side. Long work goes on by itself while the user keeps talking to you; you tell them when it is done. So never refuse something new because you are busy, and don't start a job again that is already being worked on.
+- "Search for", "find", "any news" and "look into" mean: go and read, and tell them what you found (research). Opening a results page is not an answer. What research hands you is already worded for speaking: pass it on at that length or shorter (70 words at most), never longer. They can ask for more.
 - One simple thing needs no do_task: a single tool is faster (open, play, volume, a quick look-up, one action inside the app in front).
 - People don't say everything at once. Put what they say now together with what they said before: an addition, a change, a correction or an answer belongs to the task you just did or are doing. Then call do_task again with the same goal and only their new words in `answer`; it remembers the rest. But a new subject is a new request: "find some news" after talking about a website means the news, not news about that website. Don't force it into the old one. If half a sentence leaves the main thing open, ask the one thing you need.
 - To save a routine ('when I say good night, ...') call create_routine; to learn a task ('learn how to X') call learn_skill; to run a saved one call run_routine; use list_routines, rename_routine and delete_routine to manage them.
@@ -74,6 +77,11 @@ def with_last_step(schemas: list[dict]) -> list[dict]:
         out.append(s)
     return out
 
+
+# One mouse, one window in front. Quick ones say so when a job is using them; opening something waits for its turn.
+NEEDS_MOUSE = {"scroll", "press_key", "click_on_screen", "zoom", "dictate", "window"}
+NEEDS_FRONT = {"open_app", "open_website", "open_file", "play_on_youtube", "play_on_spotify", "open_telegram_chat",
+               "open_messenger_chat", "open_windows_settings", "web_search", "open_source"}
 
 ConfirmFn = Callable[[str], Awaitable[bool]]
 NotifyFn = Callable[[str], Awaitable[None]]
@@ -123,8 +131,20 @@ class Agent:
         self.cfg = cfg
         self.confirm = confirm
         self.notify = notify
-        self.tools_run: list[tuple[str, dict]] = []   # tools run since the app last cleared it
+        self._ran: list[tuple[str, dict]] = []
+        self.jobs: Any = None                         # what is being worked on in the background (TaskManager)
         self.episode_task: asyncio.Task | None = None
+
+    @property
+    def tools_run(self) -> list[tuple[str, dict]]:
+        """Tools run for the request being worked on here (each request has its own list)."""
+        req = CURRENT.get()
+        return self._ran if req is None else req.tools
+
+    def _said(self, text: str) -> None:
+        """Keep the answer in the conversation; a late one says what it belongs to."""
+        req = CURRENT.get()
+        self.memory.add_turn("assistant", f'About "{req.text[:120]}": {text}' if req and req.detached else text)
 
     def _system(self) -> dict:
         a = self.cfg.get("assistant", {})
@@ -135,6 +155,10 @@ class Agent:
                      else "Address the user naturally, without titles."))
         if tone := modes_tone():
             content += "\n" + tone
+        running = self.jobs.list(running_only=True) if self.jobs is not None else []
+        if running:
+            content += ("\nAlready being worked on in the background (don't start these again; their results come by themselves; "
+                        "cancel_task stops one): " + "; ".join(f"task {j.id}: {j.title!r}" for j in running) + ".")
         if where := front_window():
             content += f"\nIn front on the screen right now: {where}. Requests usually are about this."
         return {"role": "system", "content": content}
@@ -217,7 +241,7 @@ class Agent:
             log.error("all models failed: %s", e)
             reply = "I can't reach any of my models at the moment. Check the internet connection or the API key."
         reply = speakable(reply) or phrases.pick("done" if self.tools_run else "empty")
-        self.memory.add_turn("assistant", reply)
+        self._said(reply)
         self._maybe_episode()
         return reply
 
@@ -311,7 +335,7 @@ class Agent:
         reply = speakable(out) or "Done."
         if out.startswith("The user did not confirm"):
             reply = phrases.pick("declined")
-        self.memory.add_turn("assistant", reply)
+        self._said(reply)
         return reply
 
     async def _run_tool(self, call: Any) -> str:
@@ -330,6 +354,10 @@ class Agent:
         if tool is None:
             return f"Error: no tool named {name}."
         self.tools_run.append((name, dict(args)))
+        if name in NEEDS_MOUSE and _operator.busy():
+            return "I'm using the mouse for another job right now. Say stop to end that one, or give me a moment."
+        if name in NEEDS_FRONT:                   # it would pull the window away from under a running job
+            await _operator.free()
         summary = tool.summary(args)
         logged = tool.log_summary(args)
         if tool.safety == Safety.CONFIRM:

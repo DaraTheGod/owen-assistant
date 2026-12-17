@@ -64,6 +64,7 @@ class Field:
 GENERAL = [
     Field(("assistant", "user_title"), "How Owen addresses you", hint='e.g. "boss"; empty = none'),
     Field(("assistant", "greet_on_start"), "Greet on start", "bool"),
+    Field(("assistant", "profile"), "File about you (restart)", hint="empty = PROFILE.md next to Owen or in Documents"),
     Field(("skills", "weather_city"), "Weather city", hint="empty = guess from IP"),
     Field(("skills", "units"), "Units", "choice", choices=("metric", "imperial")),
     Field(("skills", "router_fast_path"), "Fast path (no AI for simple commands)", "bool"),

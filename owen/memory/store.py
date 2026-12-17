@@ -103,6 +103,12 @@ class MemoryStore:
             turns.pop(0)
         return turns
 
+    def last_turn_at(self) -> float | None:
+        """When something was last said, or None."""
+        with self._lock:
+            row = self._conn.execute("SELECT MAX(ts) FROM turns").fetchone()
+        return row[0] if row else None
+
     def turns_after(self, turn_id: int, limit: int = 200) -> list[dict]:
         """Turns with id > turn_id, oldest first, as {"id", "ts", "role", "content"}."""
         with self._lock:

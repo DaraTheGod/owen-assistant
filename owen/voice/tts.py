@@ -25,6 +25,12 @@ def sentences(text: str) -> list[str]:
     return out
 
 
+def trim_end(samples: np.ndarray, rate: int, keep: float = 0.12) -> np.ndarray:
+    """Without the long silence the voice service puts at the end: he is done talking sooner, so he listens sooner."""
+    loud = np.flatnonzero(np.abs(samples) > 0.004)
+    return samples[:min(len(samples), int(loud[-1]) + int(rate * keep))] if len(loud) else samples
+
+
 class TTS:
     def __init__(self, voice: str = "en-GB-RyanNeural", rate: str = "+0%", device: int | str | None = None,
                  on_level: Callable[[float], None] | None = None) -> None:
@@ -64,6 +70,18 @@ class TTS:
         eng.say(text)
         eng.runAndWait()
 
+    async def keep_ready(self, phrases: tuple[str, ...] | list[str]) -> None:
+        """Fetch short phrases beforehand, so they come out the moment they are needed."""
+        for p in phrases:
+            try:
+                await asyncio.wait_for(self._edge_mp3(p), timeout=15)
+            except Exception as e:  # noqa: BLE001 - offline: he will beep instead
+                log.info("phrases not prepared: %s", type(e).__name__)
+                return
+
+    def has(self, text: str) -> bool:
+        return text in self._kept
+
     async def speak(self, text: str) -> None:
         """Speak and return when finished or stopped. The next sentence is prepared while one is playing."""
         parts = sentences(text)
@@ -77,6 +95,8 @@ class TTS:
                 samples, rate = await asyncio.to_thread(self._decode, await job)
                 if self.stop_event.is_set():
                     return
+                if i == len(jobs) - 1:
+                    samples = trim_end(samples, rate)
                 await asyncio.to_thread(play, samples, rate, self.device, self.on_level, self.stop_event,
                                         self.on_start)
                 if self.stop_event.is_set():

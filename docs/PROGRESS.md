@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **411 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-17 · Tests: **429 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -36,6 +36,17 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 | 9 | "Do anything I can do on my laptop, safely, ask back when unsure" | 🟡 the operator loop (`owen/skills/_operator.py`): picture of the front window with numbered controls → `control` model picks the action → real mouse/keyboard → looks again, until the goal is done. No app names, languages or button names hardcoded. Also hover, drag, window control, menus/popups, shortcuts; clicks avoid floating widgets. Live-tested on real YouTube (search, play, full screen, speed, back, video menu), Calculator and File Explorer; Telegram and Spotify not tested yet | see Git |
 | 10 | setup.exe installer (start with Windows + on/off toggle) | ✅ built: `dist\OwenSetup.exe` (~131 MB) via PyInstaller 6.22 + Inno Setup 6.7 (user install). Rebuild: `.venv\Scripts\pyinstaller packaging\owen.spec --noconfirm` then `ISCC.exe packaging\owen.iss` | see Git |
 
+## A person to talk to (2026-12-17)
+- **Knows the user:** `owen/memory/profile.py` reads `PROFILE.md` (git-ignored, never packed). A short brief goes with every request, fitting
+  parts are added by meaning, `about_me` looks up the rest; tasks get it too. Re-read when the file changes; cache `data/profile.json`.
+  Where: setting `assistant.profile`, else `data/profile_path.txt` (written by the installer), else next to Owen or in Documents.
+- **Small talk and discussion:** persona in `agent.py`; opinions, disagreeing, honest that it is not AGI; waits 14 s instead of 8 while talking.
+- **No fixed sentences:** `owen/core/phrases.py`: a new greeting at each start (model, else a list), "Yes?" in nine ways when only the name is said,
+  varied confirm questions, timers, refusals. Never the same twice in a row.
+- **Mouse out of the way:** `owen/skills/_mouse.py`, after every tool that clicked: random spot off buttons, links and players; not when a menu
+  is open, the magnifier is on or the user moved the mouse. Live: 8 of 8 off the buttons on a page full of them.
+- Not tested: the installed app with the profile, "Yes?" with the user's real voice in the room, mouse in a full-screen video.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
@@ -48,7 +59,7 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5, 60fbbea, d99a695, 186cd60 and the music commit.
+- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5, 60fbbea, d99a695, 186cd60, 8ec5f51 and the "person to talk to" commit.
 
 ## Known issues / notes
 - Music and videos: `voice/over_media.py` looks for the name every 0.7 s while a player is on (local Whisper with "Owen" as hint),

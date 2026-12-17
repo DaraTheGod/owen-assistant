@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
 import logging
 import re
 import threading
@@ -10,6 +9,7 @@ import time
 
 from typing import Any, Callable
 
+from owen.core import phrases
 from owen.core.config import DATA, ROOT
 from owen.core.events import EventBus
 from owen.core.safety import is_yes
@@ -18,6 +18,7 @@ from owen.core.tasks import TaskManager, TaskScheduler
 from owen.llm.agent import Agent, front_window
 from owen.llm.client import LLMClient, text_of
 from owen.llm.router import Router
+from owen.memory.profile import Profile, find_file
 from owen.memory.store import MemoryStore
 from owen.skills import _player, modes
 from owen.skills._player import Hush
@@ -143,33 +144,29 @@ def announce_text(title: str, status: str, result: str) -> str:
     """What Owen says when a background job ends. The first line of the result is the headline."""
     head = (result or "").strip().splitlines()[0][:160] if (result or "").strip() else ""
     if status == "done":
-        return f"{title} is done. {head + '. ' if head else ''}Want a summary?".replace("..", ".")
+        return f"{title} is done. {head + '. ' if head else ''}".replace("..", ".") + phrases.pick("summary")
     if status == "failed":
         return f"{title} failed. {head}".strip()
     return f"{title} was {status}."
 
 
-def greeting(title: str = "") -> str:
-    h = dt.datetime.now().hour
-    part = "morning" if h < 12 else "afternoon" if h < 18 else "evening"
-    who = f", {title}" if title else ""
-    return f"Good {part}{who}. Owen here."
-
-
 class Owen:
+    profile: Profile | None = None
+
     def __init__(self, cfg: dict, bus: StateBus | None = None) -> None:
         self.cfg = cfg
         self.bus = bus or StateBus()
         self.llm = LLMClient(cfg["llm"], DATA / "usage.jsonl")
         self.llm.on_budget_warning = self.bus.notify
         self.memory = MemoryStore(DATA / "owen.memory.db")
+        self.profile = Profile(find_file(cfg, ROOT, DATA), DATA / "profile.json", self.llm)
         self.tools = ToolRegistry()
         self.events = EventBus()
         self.tasks = TaskScheduler(self.events)
         self.jobs = TaskManager(self.events)
         self.background: list = []   # async loop factories from skills (reminder watcher, ...)
         self._bg_started = False
-        self.skill_context = {"llm": self.llm, "memory": self.memory, "cfg": cfg,
+        self.skill_context = {"llm": self.llm, "memory": self.memory, "cfg": cfg, "profile": self.profile,
                               "events": self.events, "tasks": self.tasks, "jobs": self.jobs,
                               "tools": self.tools, "confirm": self.confirm, "notify": self.notify,
                               "background": self.background, "routines": DATA / "routines.db"}
@@ -192,6 +189,7 @@ class Owen:
         self.hush = Hush(cfg.get("voice", {}).get("pause_media", True))     # quiet while the user talks to him
         self.voice_mode = False
         self.agent = Agent(self.llm, self.tools, self.memory, cfg, confirm=self.confirm, notify=self.notify)
+        self.agent.profile = self.profile
         self.stopping = threading.Event()
         self.mic_muted = threading.Event()   # user toggle from the tray
         self.ptt = threading.Event()         # push-to-talk pressed
@@ -238,7 +236,7 @@ class Owen:
 
     async def _on_reminder(self, label: str = "", timer_id: int = 0) -> None:
         who = f", {self.title}" if self.title else ""
-        text = f"Reminder{who}: {label}." if label else f"Your timer is done{who}."
+        text = phrases.pick("reminder", who=who, label=label) if label else phrases.pick("timer", who=who)
         self.bus.notify(text)
         if self.voice_mode and self.tts:
             before = self.bus.state
@@ -288,18 +286,18 @@ class Owen:
     async def confirm(self, summary: str) -> bool:
         """🔴 tools: read the exact action aloud, go amber, wait for a spoken yes (2 tries, default no)."""
         if not self.voice_mode:
-            ans = await asyncio.to_thread(input, f"owen> {summary} Shall I go ahead? [yes/no] ")
+            ans = await asyncio.to_thread(input, f"owen> {summary} {phrases.pick('confirm')} [yes/no] ")
             return is_yes(ans)
         self.bus.set(State.CONFIRMING)
-        prompt = f"{summary} Shall I go ahead?"
+        prompt = f"{summary} {phrases.pick('confirm')}"
         try:
             for attempt in range(2):
                 await self.say(prompt, State.CONFIRMING, private=attempt == 0)
                 text = await self.listen(start_timeout=5.0, state=State.CONFIRMING)
                 if text:
                     return is_yes(text)          # any clear answer that isn't yes counts as no
-                prompt = "Sorry, was that a yes or a no?"
-            await self.say("No answer, so I'll leave it.", State.CONFIRMING)
+                prompt = phrases.pick("yes_or_no")
+            await self.say(phrases.pick("no_answer"), State.CONFIRMING)
             return False
         finally:
             self.bus.set(State.THINKING)
@@ -310,6 +308,7 @@ class Owen:
         if self._bg_started:
             return
         self._bg_started = True
+        self.profile.keep_fresh()
         loop = asyncio.get_running_loop()
         for factory in self.background:
             try:
@@ -317,10 +316,16 @@ class Owen:
             except Exception as e:  # noqa: BLE001
                 log.warning("background task failed to start: %s", e)
 
+    async def _hello(self) -> str:
+        """A new greeting each time; the agent knows it, so "good, and you?" makes sense."""
+        text = await phrases.hello(self.llm, self.memory, self.profile.brief, DATA / "greetings.json", self.title)
+        self.agent.opened_with = text
+        return text
+
     async def run_text(self) -> None:
         self.loop = asyncio.get_running_loop()
         self._start_background()
-        print(f"owen> {greeting(self.title)}  (type 'quit' to exit)")
+        print(f"owen> {await self._hello()}  (type 'quit' to exit)")
         while not self.stopping.is_set():
             try:
                 text = (await asyncio.to_thread(input, "you> ")).strip()
@@ -490,6 +495,8 @@ class Owen:
             lines.append(f"Window in front: {where}")
         if names := self.vcfg.get("stt_vocabulary"):
             lines.append("Names the user uses: " + (", ".join(map(str, names)) if isinstance(names, list) else str(names)))
+        if self.profile and self.profile.names:
+            lines.append("Names from the user's life that may come up: " + self.profile.names)
         for t in self.memory.recent_turns(limit=4, max_age_hours=1):
             lines.append(f"{'User' if t['role'] == 'user' else 'Assistant'} said: {t['content'][:200]}")
         return "\n".join(lines)
@@ -715,15 +722,32 @@ class Owen:
             log.info("follow-up check skipped: %s", type(e).__name__)
             return False
 
-    async def conversation(self, first: str = "") -> None:
+    async def _answer_call(self, called: bool) -> None:
+        """You only said his name: he answers like a person ("Yes?"). A soft sound when that would take longer."""
+        from owen.voice.audio import beep
+        word = phrases.pick("called") if called and self.vcfg.get("spoken_ack", True) else ""
+        if word and self.tts and self.tts.has(word):
+            await self.say(word)
+        else:
+            await asyncio.to_thread(beep, "wake", self.vcfg.get("output_device"))
+
+    def _patience(self, reply: str) -> float:
+        """How long to keep listening after a reply: longer when he asked something or you two are just talking."""
+        short = float(self.vcfg.get("follow_up_seconds", 8))
+        talking = reply.rstrip().endswith("?") or not self.agent.tools_run
+        return max(short, float(self.vcfg.get("chat_follow_up_seconds", 14))) if short > 0 and talking and not self.hush.paused else short
+
+    async def conversation(self, first: str = "", called: bool = False) -> None:
         """One wake: listen, answer, then keep listening for follow-ups without the wake word.
-        `first` is a command already spoken together with the wake phrase."""
+        `first` is a command already spoken together with the wake phrase; `called` = only the name was said."""
         from owen.voice.audio import beep
         from owen.voice.interrupt import is_stop
         v = self.vcfg
         if not first:
-            await asyncio.to_thread(beep, "wake", v.get("output_device"))
-        self.mic.clear()
+            await self._answer_call(called)
+        if not self.interrupted:                 # else your first words are waiting in there
+            self.mic.clear()
+        self.interrupted = False
         timeout = v.get("start_timeout_seconds", 5)
         media_on = False          # media just started: only act on command-like speech
         deadline = 0.0
@@ -788,7 +812,7 @@ class Owen:
                 await self.say(reply)
             if ear:
                 await ear                        # it must not take the first words of the next command
-            timeout = v.get("follow_up_seconds", 8)
+            timeout = self._patience(reply)
             if timeout <= 0:
                 break
             media_on = (again or starts_media(self.agent.tools_run)) and not self.interrupted
@@ -800,6 +824,7 @@ class Owen:
         self._start_background()
         self.voice_mode = True
         self.bus.set(State.THINKING)
+        hello = asyncio.create_task(self._hello()) if self.cfg.get("assistant", {}).get("greet_on_start", True) else None
         try:
             await self._load_voice()
         except Exception as e:  # noqa: BLE001
@@ -808,9 +833,10 @@ class Owen:
             self.bus.notify(f"Voice failed to start: {e}")
             return
         self.bus.set(State.IDLE)
-        if self.cfg.get("assistant", {}).get("greet_on_start", True):
-            await self.say(greeting(self.title))
+        if hello:
+            await self.say(await hello)
             self.bus.set(State.IDLE)
+        ready = asyncio.create_task(self.tts.keep_ready(phrases.POOLS["called"]))  # noqa: F841 - keeps it alive
         self.start_hotkey()
         if self.wake is None:
             self.bus.notify("No wake word model yet - say \"Owen, ...\" or press "
@@ -819,19 +845,19 @@ class Owen:
         just_started = True  # right after the greeting, listen straight away - no wake word needed
         try:
             while not self.stopping.is_set():
-                first = ""
+                first, called = "", False
                 if just_started:
                     just_started = False
                 elif self.wake is None and self.vcfg.get("spoken_wake_fallback", True):
                     got = await asyncio.to_thread(self._spoken_wake)
                     if got is None:
                         break
-                    first = got
+                    first, called = got, got == ""
                 elif not await asyncio.to_thread(self._wait_for_wake):
                     break
                 try:
                     await asyncio.to_thread(self.hush.quiet)      # the hotkey or a wake word got us here
-                    await self.conversation(first)
+                    await self.conversation(first, called)
                     self.last_talk_end = time.monotonic()
                 except Exception:  # noqa: BLE001
                     log.exception("conversation failed")

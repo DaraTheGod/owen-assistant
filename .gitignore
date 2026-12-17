@@ -7,3 +7,7 @@ __pycache__/
 models/*.onnx
 build/
 dist/
+
+# Private: about the user, never in the public repo
+PROFILE.md
+profile.md

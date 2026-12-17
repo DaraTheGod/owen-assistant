@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import threading
 import time
 from ctypes import wintypes
 
@@ -45,6 +46,9 @@ def vk_for(name: str) -> int | None:
     return None
 
 ULONG_PTR = ctypes.c_size_t
+
+last_put: tuple[int, int] | None = None     # where Owen left the mouse after using it (see _mouse.rest)
+mouse_lock = threading.RLock()
 
 
 class KEYBDINPUT(ctypes.Structure):
@@ -370,32 +374,42 @@ def smooth_wheel(clicks: int, seconds: float | None = None) -> bool:
 
 def click_at(x: int, y: int, double: bool = False, right: bool = False) -> bool:
     """Move the mouse to screen pixel (x, y) and click (twice if double)."""
-    ctypes.windll.user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.08)
-    if right:
-        return _send(_mouse(MOUSEEVENTF_RIGHTDOWN), _mouse(MOUSEEVENTF_RIGHTUP))
-    ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN), _mouse(MOUSEEVENTF_LEFTUP))
-    if double:
-        time.sleep(0.05)
-        ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN), _mouse(MOUSEEVENTF_LEFTUP)) and ok
-    return ok
+    global last_put
+    with mouse_lock:
+        ctypes.windll.user32.SetCursorPos(int(x), int(y))
+        last_put = int(x), int(y)
+        time.sleep(0.08)
+        if right:
+            return _send(_mouse(MOUSEEVENTF_RIGHTDOWN), _mouse(MOUSEEVENTF_RIGHTUP))
+        ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN), _mouse(MOUSEEVENTF_LEFTUP))
+        if double:
+            time.sleep(0.05)
+            ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN), _mouse(MOUSEEVENTF_LEFTUP)) and ok
+        return ok
 
 
 def drag(x1: int, y1: int, x2: int, y2: int) -> bool:
     """Press at one point, glide to the other, release (sliders, moving and selecting things)."""
+    global last_put
     u = ctypes.windll.user32
-    u.SetCursorPos(int(x1), int(y1))
-    time.sleep(0.1)
-    ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN))
-    try:
-        for i in range(1, 21):
-            time.sleep(0.015)
-            u.SetCursorPos(int(x1 + (x2 - x1) * i / 20), int(y1 + (y2 - y1) * i / 20))
+    with mouse_lock:
+        u.SetCursorPos(int(x1), int(y1))
         time.sleep(0.1)
-    finally:
-        ok = _send(_mouse(MOUSEEVENTF_LEFTUP)) and ok
-    return ok
+        ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN))
+        try:
+            for i in range(1, 21):
+                time.sleep(0.015)
+                u.SetCursorPos(int(x1 + (x2 - x1) * i / 20), int(y1 + (y2 - y1) * i / 20))
+            time.sleep(0.1)
+        finally:
+            ok = _send(_mouse(MOUSEEVENTF_LEFTUP)) and ok
+            last_put = int(x2), int(y2)
+        return ok
 
 
 def move_to(x: int, y: int) -> None:
-    ctypes.windll.user32.SetCursorPos(int(x), int(y))
+    """Point at something (to scroll there, or because hovering is the goal): the mouse then stays."""
+    global last_put
+    with mouse_lock:
+        ctypes.windll.user32.SetCursorPos(int(x), int(y))
+        last_put = None

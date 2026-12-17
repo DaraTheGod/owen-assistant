@@ -123,8 +123,8 @@ def test_tone_and_quiet() -> None:
 
 def test_greeting() -> None:
     g = briefing.greeting(dt.datetime(2026, 12, 17, 8, 0), "sir")
-    assert g == "Good morning, sir. It's Thursday, December 17, 8:00 AM."
-    assert briefing.greeting(dt.datetime(2026, 12, 17, 15, 0)).startswith("Good afternoon.")
+    assert "sir" in g and g.endswith("It's Thursday, December 17, 8:00 AM.")
+    assert len({briefing.greeting(dt.datetime(2026, 12, 17, 15, 0)) for _ in range(20)}) > 1
 
 
 def test_parse_headlines() -> None:
@@ -142,7 +142,7 @@ async def test_build_briefing(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(briefing.cal, "today_events", lambda *a, **k: [("9:00 AM", "Standup")])
     ctx = {"cfg": {"skills": {}, "assistant": {}}, "todo_store": store}
     text = await briefing.build_briefing(ctx, dt.datetime(2026, 12, 17, 8, 0))
-    assert text.startswith("Good morning")
+    assert "It's Thursday, December 17, 8:00 AM." in text
     for part in ("30 degrees", "Standup", "call mom", "buy milk", "Rain due"):
         assert part in text
 

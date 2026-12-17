@@ -39,5 +39,21 @@ Name: "{userstartup}\Owen"; Filename: "{app}\Owen.exe"; WorkingDir: "{app}"; Tas
 [Run]
 Filename: "{app}\Owen.exe"; Description: "Start Owen now"; Flags: nowait postinstall skipifsilent
 
+[Code]
+// A private PROFILE.md in the project folder is not packed into the installer. Owen only notes where it is.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Profile: String;
+  Lines: TArrayOfString;
+begin
+  Profile := ExpandFileName(ExpandConstant('{src}\..\PROFILE.md'));
+  if (CurStep = ssPostInstall) and FileExists(Profile) then begin
+    ForceDirectories(ExpandConstant('{app}\data'));
+    SetArrayLength(Lines, 1);
+    Lines[0] := Profile;
+    SaveStringsToUTF8File(ExpandConstant('{app}\data\profile_path.txt'), Lines, False);
+  end;
+end;
+
 [UninstallDelete]
 Type: files; Name: "{userstartup}\Owen.lnk"

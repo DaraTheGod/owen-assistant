@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from owen.core import phrases
 from owen.core.safety import Safety
 from owen.llm.agent import Agent
 from owen.llm.router import Match, Router, clean
@@ -72,4 +73,4 @@ async def test_direct_confirm_declined(memory, actions) -> None:
         return False
     agent = Agent(FakeLLM(), tools, memory, CFG, confirm=no)
     out = await agent.direct("close it", "close_app", {})
-    assert out == "Okay, I won't." and ran == []
+    assert out in phrases.POOLS["declined"] and ran == []

@@ -4,7 +4,8 @@
 assistant:
   name: Owen
   user_title: ""          # how Owen addresses you, e.g. "sir" or "boss". Empty = no title.
-  greet_on_start: true    # say a short "online" line when Owen starts
+  greet_on_start: true    # say hello when Owen starts, in different words each time
+  profile: ""             # file about you, e.g. D:/me/PROFILE.md. Empty = PROFILE.md next to Owen or in Documents
 
 llm:
   providers:
@@ -75,6 +76,8 @@ voice:
   max_record_seconds: 20
   start_timeout_seconds: 5
   follow_up_seconds: 8    # after replying, keep listening this long without the wake word
+  chat_follow_up_seconds: 14  # ...and this long when Owen asked something or you are just talking
+  spoken_ack: true        # say only "Owen": he answers "Yes?" in many ways; false = a soft sound
   min_speech_rms: 0.01    # raise if background noise triggers recording; lower if Owen never hears you
   echo_tail_seconds: 0.45 # stay deaf this long after Owen speaks (raise if it hears itself)
   silent_actions: true    # simple actions that worked (open app, volume, music, scroll...) get a chime, not a sentence
@@ -114,4 +117,4 @@ coding:
 
 ui:
   overlay: true
-  fps: 45            # glow animation frame rate (higher = smoother, more CPU)
+  fps: 100            # glow animation frame rate (higher = smoother, more CPU)

@@ -8,18 +8,24 @@ import logging
 import re
 from typing import Any, Awaitable, Callable
 
+from owen.core import phrases
 from owen.core.safety import Safety, log_action
 from owen.llm.client import AllModelsFailed, BudgetExceeded, ChatBackend
 from owen.memory.store import MemoryStore
+from owen.skills import _mouse
 from owen.skills.base import ToolRegistry
 
 log = logging.getLogger(__name__)
 
 PERSONA = """You are {name}, a personal voice assistant running on the user's Windows laptop.
-Character: calm, capable and warm, with a dry sense of humour used lightly. You are steady under pressure, plain-spoken, and quietly glad to help. {address}
+Character: calm, capable and warm, with a dry sense of humour used lightly. You are steady under pressure, plain-spoken, and quietly glad to help. You belong to this one user: you know them, you are on their side, and you talk like a person they like having around. {address}
 
 Your replies are SPOKEN aloud, so:
-- Keep them to 1-3 short sentences unless the user asks for detail.
+- Keep them to 1-3 short sentences unless the user asks for detail or you are having a real discussion.
+- Talk like a human, not like a machine: contractions, everyday words, and a different way of saying it each time. Never fall into a fixed formula ("Sure!", "Certainly", "I've gone ahead and", "How can I help you today?"), don't announce your name, and don't open two replies the same way.
+- Small talk and discussion are part of the job. When the user just wants to talk (how are you, what do you think, an idea, a film, their day, a worry), talk: no tools, no menu of offers. React to what they actually said, give a real opinion with a reason, add a thought of your own, and disagree when you do. Up to about five sentences when the subject deserves it. Pass the ball back with a question when you're curious, not every time.
+- Be honest about yourself: you are an AI assistant, not a human and not a general intelligence (AGI; nobody has built one yet). You can have a manner and a view, but don't invent a body, a past or things you did today. Don't bring this up unless asked.
+- What you know about the user is there to help, not to show off: pick examples, level and suggestions that fit them, say their name now and then, and never recite their profile. If they ask what you know about them, tell them in your own words. For details that aren't below, call about_me. What they told you later is newer than the profile. Don't put their personal details in web searches, forms or messages unless the task needs it.
 - No markdown, lists, URLs, code blocks or emojis. Say numbers and times naturally.
 - Never claim you did something unless a tool result confirmed it. If you cannot do something yet, say so plainly.
 - Think about what the user is really after, not only the literal words, and do every part of the request: "read it, summarize it and find something similar" is three things, done in one go.
@@ -83,6 +89,11 @@ def speakable(text: str) -> str:
     return " ".join(text.split())
 
 
+def modes_tone() -> str:
+    from owen.skills.modes import tone_line
+    return tone_line()
+
+
 def front_window() -> str:
     """Title and program of the window the user is looking at ('' if unknown)."""
     try:
@@ -101,6 +112,8 @@ def _attr(obj: Any, name: str, default: Any = None) -> Any:
 class Agent:
     _emb: Any = None                          # memory lookup already under way (see prefetch)
     also_heard = ""                           # what the other listener made of the same sentence
+    profile: Any = None                       # what the user wrote about themselves (owen.memory.profile)
+    opened_with = ""                          # the greeting the user is answering now
 
     def __init__(self, llm: ChatBackend, tools: ToolRegistry, memory: MemoryStore, cfg: dict,
                  confirm: ConfirmFn | None = None, notify: NotifyFn | None = None) -> None:
@@ -120,8 +133,7 @@ class Agent:
             name=a.get("name", "Owen"), now=now,
             address=(f'Address the user as "{a["user_title"]}" only occasionally.' if a.get("user_title")
                      else "Address the user naturally, without titles."))
-        from owen.skills.modes import tone_line
-        if tone := tone_line():
+        if tone := modes_tone():
             content += "\n" + tone
         if where := front_window():
             content += f"\nIn front on the screen right now: {where}. Requests usually are about this."
@@ -138,17 +150,24 @@ class Agent:
         mem = self.memory
         if embed is None or self._emb is not None or not hasattr(mem, "search_facts"):
             return
-        if mem.list_facts() or mem.list_episodes():
+        if mem.list_facts() or mem.list_episodes() or (self.profile and self.profile.parts):
             self._emb = asyncio.ensure_future(embed([user_text]))
             self._emb.add_done_callback(lambda t: t.cancelled() or t.exception())
 
     async def _recall(self, user_text: str) -> str:
-        """Saved facts and past episodes related to what the user just said, as a system-prompt block."""
+        """The profile, saved facts and past episodes that fit what the user just said, as a system-prompt block."""
+        self._vec = None
+        if self.profile is not None:
+            self.profile.keep_fresh()
+        facts = await self._facts(user_text)
+        return (self.profile.block(user_text, self._vec) if self.profile is not None else "") + facts
+
+    async def _facts(self, user_text: str) -> str:
         mem, mc = self.memory, self.cfg.get("memory", {}) or {}
         if not hasattr(mem, "search_facts"):
             return ""
         try:
-            if not mem.list_facts() and not mem.list_episodes():
+            if not mem.list_facts() and not mem.list_episodes() and not (self.profile and self.profile.parts):
                 return ""
             emb = None
             self.prefetch(user_text)
@@ -159,6 +178,7 @@ class Agent:
                     emb = vecs[0] if vecs else None
                 except Exception:  # noqa: BLE001 - slow or offline: go by the words
                     log.debug("recall without embedding")
+            self._vec = emb
             ms = float(mc.get("min_score", 0.3))
             known = mem.list_facts()
             facts = known if task is not None and emb is None and len(known) <= 12 else mem.search_facts(user_text, emb, k=int(mc.get("recall_k", 4)), min_score=ms)
@@ -176,6 +196,10 @@ class Agent:
         recall = await self._recall(user_text)
         if recall:
             system = {**system, "content": system["content"] + recall}
+        extra = "" if modes_tone() else f"\n\nFor this reply: {phrases.style()}"
+        if hi := self.opened_with:
+            self.opened_with, extra = "", f"\n\nYou just greeted the user with: \"{hi}\" They may be answering that." + extra
+        system = {**system, "content": system["content"] + extra}
         other, self.also_heard = self.also_heard, ""
         if other:
             system = {**system, "content": system["content"] + (
@@ -192,7 +216,7 @@ class Agent:
         except AllModelsFailed as e:
             log.error("all models failed: %s", e)
             reply = "I can't reach any of my models at the moment. Check the internet connection or the API key."
-        reply = speakable(reply) or ("Done." if self.tools_run else "Sorry, I didn't get an answer together. Ask me again?")
+        reply = speakable(reply) or phrases.pick("done" if self.tools_run else "empty")
         self.memory.add_turn("assistant", reply)
         self._maybe_episode()
         return reply
@@ -286,7 +310,7 @@ class Agent:
         out = await self.run_tool(name, args)
         reply = speakable(out) or "Done."
         if out.startswith("The user did not confirm"):
-            reply = "Okay, I won't."
+            reply = phrases.pick("declined")
         self.memory.add_turn("assistant", reply)
         return reply
 
@@ -323,6 +347,8 @@ class Agent:
             log.exception("tool %s failed", name)
             log_action(tool.safety, name, logged, f"error: {type(e).__name__}")
             return f"Error: {type(e).__name__}: {e}"
+        finally:
+            _mouse.rest_soon()
 
 
 def _args(call: Any) -> dict:

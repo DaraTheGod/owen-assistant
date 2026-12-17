@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 from owen.skills import calendar as cal
 from owen.skills import web
+from owen.core import phrases
 from owen.skills.base import Tool, tool
 
 log = logging.getLogger(__name__)
@@ -22,9 +23,8 @@ PART_TIMEOUT = 12.0
 
 
 def greeting(now: dt.datetime, address: str = "") -> str:
-    part = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
-    who = f", {address}" if address else ""
-    return f"Good {part}{who}. It's {now.strftime('%A, %B')} {now.day}, {now.strftime('%I:%M %p').lstrip('0')}."
+    hello = phrases.pick(phrases.part_of_day(now), who=f", {address}" if address else "")
+    return f"{hello} It's {now.strftime('%A, %B')} {now.day}, {now.strftime('%I:%M %p').lstrip('0')}."
 
 
 def parse_headlines(xml_text: str, n: int = 3) -> list[str]:

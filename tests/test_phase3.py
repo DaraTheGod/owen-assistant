@@ -5,6 +5,7 @@ import shutil
 
 import pytest
 
+from owen.core import phrases
 from owen.core.app import announce_text
 from owen.core.events import EventBus
 from owen.core.safety import Safety
@@ -77,8 +78,8 @@ async def test_task_cancel_is_silent(events, done_events):
 
 
 def test_announce_text():
-    assert announce_text("The owen task", "done", "Changed 2 files\nlog") == \
-        "The owen task is done. Changed 2 files. Want a summary?"
+    said = announce_text("The owen task", "done", "Changed 2 files\nlog")
+    assert said.startswith("The owen task is done. Changed 2 files. ") and said.endswith(phrases.POOLS["summary"])
     assert announce_text("The owen task", "failed", "RuntimeError: x") == "The owen task failed. RuntimeError: x"
     assert announce_text("T", "cancelled", "") == "T was cancelled."
 

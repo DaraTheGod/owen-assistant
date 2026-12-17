@@ -60,4 +60,6 @@ Don't upgrade pip. Don't read or print `.env`. Stop only processes you started.
 - Whole goals: `do_task` (`planner.py`) runs the harness in `_worker.py`: facts -> plan -> tools -> check -> finish. `files.py` = file tools.
 - Voice: `stt.py` local Whisper (instant fixed commands, wake) → `ears.py` cloud model hears the audio + situation; `aec.py` lets the
   user interrupt; `tts.py` speaks sentence by sentence. Ctrl+Alt+O stops speech or the current task.
+- The user: `memory/profile.py` reads `PROFILE.md` (private: git-ignored, never in the build). Spoken fixed lines live in `core/phrases.py`,
+  several wordings each; `skills/_mouse.py` puts the mouse aside after a click.
 - Packaging: `packaging/owen.spec` (PyInstaller) + `packaging/owen.iss` (Inno Setup).

@@ -76,7 +76,7 @@ def make_tools(memory: Any, llm: Any, cfg: dict | None = None) -> list[Tool]:
         obj({"query": {"type": "string"}}, ["query"]), forget, Safety.CONFIRM,
         describe=lambda a: f"Forget what I know about {a.get('query', '')}", essential=False)
     list_t = Tool(
-        "what_do_you_remember", "List every long-term fact saved about the user.",
+        "what_do_you_remember", "List the facts the user asked you to remember. Their profile is in about_me.",
         obj({}, []), what_do_you_remember, Safety.AUTO, essential=False)
     return [remember_t, forget_t, list_t]
 
@@ -85,4 +85,16 @@ def setup(context: dict) -> list[Tool]:
     memory = context.get("memory")
     if memory is None or not hasattr(memory, "add_fact"):
         return []
-    return make_tools(memory, context.get("llm"), context.get("cfg"))
+    tools = make_tools(memory, context.get("llm"), context.get("cfg"))
+    profile = context.get("profile")
+    if profile is not None:
+        async def about(question: str) -> str:
+            from owen.memory.profile import about_me
+            profile.keep_fresh()
+            return await about_me(profile, question)
+        tools.append(Tool(
+            "about_me", "Look something up in the profile the user wrote about themselves: studies, skills, projects, goals, laptop, "
+            "interests, how they like to work. Use it when the answer, text or advice should fit them (a CV, a bio, an introduction, "
+            "a study or project plan, 'what do you know about me') and it isn't in front of you already.",
+            {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]}, about, Safety.AUTO))
+    return tools

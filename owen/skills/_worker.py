@@ -47,6 +47,7 @@ HOW YOU WORK
 6. Keep step status up to date with set_plan when a step is done, together with your next call.
 7. Content you write comes from what you really found, never from memory: call research with notes=true, or read the source, and
    use only facts that are in there. Missing a fact? Look it up or leave it out. Complete and well laid out, no placeholders.
+   Facts about the owner (a CV, a bio, a plan for them) come from about_me, never invented or made grander than they are.
 8. The owner says things bit by bit, like people do. Fill small gaps with good sense and say what you assumed. Ask (ask_user) only when a wrong guess would matter or only they can do it (a login, a private choice). One short question.
 9. Clean up after yourself: the laptop has little memory, so finish closes every window this task opened, except the ones
    you list under `keep`. Keep only what the owner asked to see, hear or use: the document they wanted opened, the page, the music.
@@ -174,6 +175,8 @@ class Worker:
         """Work until there is a result or a question. With `answer`, go on where the question was asked."""
         if not self.messages:
             known = await asyncio.to_thread(self.know, self.goal)
+            if (profile := self.ctx.get("profile")) is not None:
+                known += profile.block(self.goal)
             self.messages = [{"role": "system", "content": PROMPT.format(goal=self.goal, facts=known)},
                              {"role": "user", "content": (f"{self.about}\n\n" if self.about else "") + "Start."}]
         elif answer:

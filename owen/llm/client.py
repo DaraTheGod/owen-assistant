@@ -18,8 +18,14 @@ log = logging.getLogger(__name__)
 
 
 # Used when config.yaml has no entry (an installed copy keeps its old config.yaml on upgrade).
-DEFAULT_ROUTES = {"control": "anthropic/claude-haiku-5.5"}      # sees the screen and picks the next action
-ROUTE_OPTIONS = {"control": {"max_tokens": 1200, "temperature": 0.2}}
+DEFAULT_ROUTES = {"control": "meta/muse-ember-1.1",      # sees the screen and picks the next action
+                  "ears": "xiaomi/mimo-v2.6-flash"}             # hears the recording itself
+ROUTE_OPTIONS: dict[str, dict] = {"control": {"max_tokens": 1200, "temperature": 0.2, "timeout": 15},
+                                  "ears": {"max_tokens": 300, "temperature": 0.0}}
+ROUTE_FALLBACK = {"ears": ["qwen/qwen3.8-omni-flash"]}          # the normal fallbacks can't hear
+# Thinking before answering costs seconds. These models are told how much of it we want.
+REASONING = {"xiaomi/mimo-v2.6-flash": {"enabled": False}, "qwen/qwen3.8-omni-flash": {"enabled": False},
+             "meta/muse-ember-1.1": {"effort": "low"}}
 
 
 class BudgetExceeded(RuntimeError):
@@ -84,7 +90,8 @@ class LLMClient:
 
     def chain(self, route: str) -> list[str]:
         first = self.cfg["routes"].get(route) or DEFAULT_ROUTES.get(route) or self.cfg["routes"]["fast"]
-        return [first] + [m for m in self.cfg.get("fallback", []) if m != first]
+        rest = ROUTE_FALLBACK.get(route) or self.cfg.get("fallback", [])
+        return [first] + [m for m in rest if m != first]
 
     # ---------- spending ----------
     def month_spend(self, month: str | None = None) -> float:
@@ -161,6 +168,8 @@ class LLMClient:
                 kwargs["tools"] = tools
             if provider == "openrouter":
                 kwargs["extra_body"] = {"usage": {"include": True}}
+                if model in REASONING:
+                    kwargs["extra_body"]["reasoning"] = REASONING[model]
             start = time.monotonic()
             try:
                 resp = await self._client(provider).chat.completions.create(**kwargs)

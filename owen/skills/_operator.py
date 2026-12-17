@@ -376,7 +376,9 @@ position and text in any language. Then call the next action. After it you get a
 
 - Do the WHOLE goal, not just the first step. Opening an app is the beginning, not the end.
 - The goal came from speech recognition: read odd words by sound and by what is on the screen.
-- If the window in front isn't the right one, open_app or open_website first.
+- If the window in front isn't the right one, open_app or open_website first. If it already is the right app or
+  site, stay in it: never open the same site again somewhere else because an action failed.
+- The fewest steps win. When the picture already shows the goal is done, finish at once.
 - Prefer control numbers. Use x,y only for things in the picture that have no number.
 - To search: find the search field or magnifier icon, type_text with submit=true. To write a message: open the
   right chat first, check its name at the top, then type in the message field.
@@ -435,7 +437,7 @@ class Operator:
                 f"\nNOTHING CHANGED on the screen after the last {stale} round(s). Do something different."
             _drop_old_pictures(messages)
             messages.append(self._observation(round_no, note))
-            res = await self.ctx["llm"].chat("control", messages, tools=ACTIONS)
+            res = await self.ctx["llm"].chat("control", messages, tools=ACTIONS, essential=False)
             msg = res.message
             calls = _attr(msg, "tool_calls") or []
             if not calls:                         # talked instead of acting: nudge, don't believe it
@@ -587,23 +589,31 @@ class Operator:
         if submit and not await self._allowed(a, f"Send what I typed into '{label}' in {self.view.title[:50]}",
                                               self._sends(kind), text):
             return "DECLINED by the user."
-        if pos:
-            if err := await asyncio.to_thread(self.hands.click, self.view, *pos):
-                return f"Error: {err}."
-            await asyncio.sleep(0.25)
-        now = await asyncio.to_thread(self.hands.focused)
+        now = None
+        for wait in (0.25, 0.6):                  # a slow page may need a second click before the cursor is in
+            if pos:
+                if err := await asyncio.to_thread(self.hands.click, self.view, *pos):
+                    return f"Error: {err}."
+                await asyncio.sleep(wait)
+            now = await asyncio.to_thread(self.hands.focused)
+            if not pos or _takes_text(now):
+                break
         if now and now.password:
             return "Error: that is a password field. Use ask_user and let the user fill it in."
         # Apps that describe their controls must show a text field with the focus. Otherwise letters
         # would act as shortcuts on the page (this is how a whole page once got selected).
-        if now and (now.kind in NOT_TEXT or (now.kind == 50030 and now.readonly)) \
-                and (c is None or c.kind not in (50003, 50004)):
+        if not _takes_text(now):
             return ("Error: nothing was typed, because no text field has the focus (the focus is on a "
                     f"{KINDS.get(now.kind, 'page')}). Look at the next picture and pick the field itself.")
         clear = bool(a["clear"]) if a.get("clear") is not None else kind == "search"
         if err := await asyncio.to_thread(self.hands.type, self.view, text, clear):
             return f"Error: {err}."
         self.draft = "" if submit or kind == "search" else text
+        if submit:                                # never submit something else than what was meant
+            await asyncio.sleep(0.15)
+            after = await asyncio.to_thread(self.hands.focused)
+            if after and after.kind == 50004 and after.value and _squash(text) not in _squash(after.value):
+                return f"Error: not submitted, the field now contains {after.value[:80]!r} instead of the text."
         if submit:
             await asyncio.sleep(0.15)
             if err := await asyncio.to_thread(self.hands.press, self.view, ["enter"]):
@@ -647,6 +657,10 @@ class Operator:
         if t is None:
             return f"Error: {name} isn't available."
         arg = {"name": str(a.get("name") or "")} if name == "open_app" else {"site": str(a.get("site") or "")}
+        if name == "open_website":
+            host = re.sub(r"^(https?://)?(www\.|m\.)?", "", arg["site"].lower()).split("/")[0].split(".")[0]
+            if len(host) > 2 and host in self.view.title.lower().replace(" ", ""):
+                return f"Error: {host} is already the window in front. Work in it."
         out = str(await t.run(arg))
         await asyncio.sleep(1.2)                  # give the window time to come to the front
         self._done(f"opened {next(iter(arg.values()))}")
@@ -655,6 +669,15 @@ class Operator:
     async def _wait(self, a: dict) -> str:
         await asyncio.sleep(max(0.2, min(10.0, float(a.get("seconds") or 1.5))))
         return "ok"
+
+
+def _takes_text(c: Control | None) -> bool:
+    """Can the focused thing be typed into? Unknown (the app doesn't say) counts as yes."""
+    return c is None or not (c.kind in NOT_TEXT or (c.kind == 50030 and c.readonly))
+
+
+def _squash(s: str) -> str:
+    return "".join(s.split()).lower()
 
 
 def _raw_args(c: Any) -> str:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 from typing import Callable
 
 import numpy as np
@@ -78,6 +79,7 @@ class Mic:
 
     def __init__(self, device: int | str | None = None) -> None:
         self.q: queue.Queue[np.ndarray] = queue.Queue(maxsize=200)
+        self.on_frame: Callable[[np.ndarray, float], None] | None = None   # (frame, time heard) while muted
         self.muted = threading.Event()
         device = choose_input(device)
         self._stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16",
@@ -85,6 +87,8 @@ class Mic:
 
     def _cb(self, indata, frames, time_info, status) -> None:  # noqa: ANN001 - sounddevice signature
         if self.muted.is_set():
+            if self.on_frame is not None:         # Owen is talking: someone may be talking over him
+                self.on_frame(indata[:, 0].copy(), time.perf_counter() - frames / RATE)
             return
         try:
             self.q.put_nowait(indata[:, 0].copy())
@@ -105,6 +109,15 @@ class Mic:
             except queue.Empty:
                 break
 
+    def push(self, audio: np.ndarray) -> None:
+        """Put already-recorded speech back at the start of the line (the words that interrupted Owen)."""
+        pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+        for i in range(0, len(pcm) - FRAME + 1, FRAME):
+            try:
+                self.q.put_nowait(pcm[i:i + FRAME])
+            except queue.Full:
+                return
+
     def read(self, timeout: float = 0.5) -> np.ndarray | None:
         try:
             return self.q.get(timeout=timeout)
@@ -113,14 +126,18 @@ class Mic:
 
 
 def play(samples: np.ndarray, rate: int, device: int | str | None = None,
-         on_level: Callable[[float], None] | None = None, stop: threading.Event | None = None) -> None:
+         on_level: Callable[[float], None] | None = None, stop: threading.Event | None = None,
+         on_start: Callable[[np.ndarray, int, float], None] | None = None) -> None:
     """Blocking playback of float32 mono samples, reporting RMS level every ~30 ms."""
     samples = samples.astype(np.float32).reshape(-1)
     block = max(256, rate // 33)
     pos = 0
     with sd.OutputStream(samplerate=rate, channels=1, dtype="float32", device=device, blocksize=block) as out:
+        if on_start:
+            on_start(samples, rate, time.perf_counter() + float(out.latency))
         while pos < len(samples):
             if stop is not None and stop.is_set():
+                out.abort()                       # silence now, not after the buffer has played out
                 break
             chunk = samples[pos:pos + block]
             out.write(chunk.reshape(-1, 1))

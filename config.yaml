@@ -16,10 +16,11 @@ llm:
   # A model is "provider:model". Without a provider prefix it means OpenRouter.
   embed_model: openai/text-embedding-3-small   # for memory search; delete to use keyword search only
   routes:
-    fast: qwen/qwen4-35b-a3b      # everyday chat + tools (very cheap)
+    fast: meta/muse-ember-1.1     # everyday chat + tools
     smart: qwen/qwen4-max         # hard questions (used from Phase 2 via escalate)
-    vision: qwen/qwen4-35b-a3b    # screenshots (Phase 5)
-    control: anthropic/claude-haiku-5.5  # sees the screen and clicks/types, step by step
+    vision: meta/muse-ember-1.1   # describing the screen
+    ears: xiaomi/mimo-v2.6-flash  # hears your voice itself (must support audio)
+    control: meta/muse-ember-1.1  # sees the screen and clicks/types, step by step
   fallback:                       # tried in order if the route's model fails
     - deepseek/deepseek-v4.1-flash
     - z-ai/glm-5.3-flash
@@ -31,6 +32,8 @@ llm:
   budget_warn_at: 0.8
   # USD per 1M tokens [input, output]. Only used when the provider doesn't report the cost itself.
   prices:
+    meta/muse-ember-1.1: [0.07, 0.35]
+    xiaomi/mimo-v2.6-flash: [0.14, 0.28]
     qwen/qwen4-35b-a3b: [0.024, 0.144]
     qwen/qwen4-max: [1.425, 4.275]
     deepseek/deepseek-v4.1-flash: [0.05, 0.48]
@@ -58,9 +61,11 @@ voice:
   attentive_seconds: 90             # after a chat, command-like speech works without "Owen" this long
   input_device: null      # null = Windows default microphone (or a device name/number)
   output_device: null     # null = Windows default speakers
+  cloud_ears: true        # send your recorded command to the 'ears' model for better understanding; false = laptop only
+  barge_in: true          # talk over Owen to stop him
   stt_model: auto         # auto = large-v3-turbo on an NVIDIA GPU (one-time ~1.6 GB download), else small.en
   stt_device: auto        # auto = try NVIDIA GPU, fall back to CPU
-  silence_seconds: 1.3    # stop recording after this much quiet (more if you've only said a word or two)
+  silence_seconds: 1.0    # stop recording after this much quiet; a complete short command ends sooner
   stt_beam_size: 5        # 1 = fastest, 5 = more accurate English
   stt_vocabulary: []      # extra names Owen should hear right, e.g. [Dara, Canva, Figma]
   max_continuations: 2    # keep listening when you stop on "and..." / "the..." / "um..."

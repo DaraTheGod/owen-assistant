@@ -231,3 +231,30 @@ async def test_follow_up_without_the_name(memory):
         assert await asyncio.to_thread(o._meant_for_me, "seek Cambodia") is want
     o.llm = None
     assert await asyncio.to_thread(o._meant_for_me, "seek Cambodia") is False
+
+
+async def test_cursor_must_be_in_the_numbered_field_too():
+    """A numbered search box was clicked but the page kept the focus: click again, then refuse. Never Ctrl+A the page."""
+    hands = FakeHands(Control(DOC, "YouTube", (0, 0, 9, 9), focused=True, readonly=True))
+    llm = FakeLLM(call("type_text", {"n": 1, "text": "x", "field": "search", "submit": True, "effect": "none"}),
+                  finish("no", ok=False))
+    await op(llm, Screen(view(edit("Search"))), hands).run()
+    assert [e[0] for e in hands.log] == ["click", "click"]
+
+
+async def test_wrong_text_is_not_submitted():
+    hands = FakeHands(edit("Search", value="something else"))
+    llm = FakeLLM(call("type_text", {"n": 1, "text": "Jar of Love", "field": "search", "submit": True, "effect": "none"}),
+                  finish("no", ok=False))
+    await op(llm, Screen(view(edit("Search"))), hands).run()
+    assert ("press", "enter") not in hands.log
+
+
+async def test_does_not_reopen_the_site_it_is_already_on():
+    llm = FakeLLM(call("open_website", {"site": "https://www.youtube.com"}), finish("ok"))
+    o = op(llm, Screen(view(title="jar of love - YouTube")), FakeHands())
+    reg = ToolRegistry()
+    reg.add(tool("open_website", "x", {"site": {"type": "string"}})(lambda site: pytest.fail("opened again")))
+    o.ctx["tools"] = reg
+    await o.run()
+    assert o.did == []

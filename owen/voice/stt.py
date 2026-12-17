@@ -79,15 +79,19 @@ def patience(spoken_s: float, silence_s: float) -> float:
 
 def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, start_timeout_s: float = 5.0,
                      min_rms: float = 0.015, on_level: Callable[[float], None] | None = None,
-                     cancel: Callable[[], bool] | None = None, end_ratio: float = 0.6) -> np.ndarray | None:
+                     cancel: Callable[[], bool] | None = None, end_ratio: float = 0.6,
+                     complete: Callable[[np.ndarray], bool] | None = None,
+                     check_after_s: float = 0.5) -> np.ndarray | None:
     """Blocking. Waits up to start_timeout_s for speech, then records until the user has been quiet long enough
     (see patience) or max_s. Soft trailing words still count as sound (end threshold = min_rms * end_ratio), so
-    the end of a sentence isn't clipped. Returns float32 audio, or None if nobody spoke."""
+    the end of a sentence isn't clipped. `complete` is asked once per pause whether what was said so far is already
+    a whole command; then there is no need to wait longer. Returns float32 audio, or None if nobody spoke."""
     frame_s = FRAME / RATE
     frames: list[np.ndarray] = []
     started = False
     quiet = 0.0
     voiced = 0.0
+    asked = False
     t0 = time.monotonic()
     preroll: list[np.ndarray] = []
     while True:
@@ -113,9 +117,13 @@ def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, s
         if level < min_rms * end_ratio:
             quiet += frame_s
         else:
-            quiet = 0.0
+            quiet, asked = 0.0, False
             if level >= min_rms:
                 voiced += frame_s
+        if complete and not asked and quiet >= check_after_s and voiced >= 0.2:
+            asked = True
+            if complete(np.concatenate(frames).astype(np.float32) / 32768.0):
+                break
         if quiet >= patience(voiced, silence_s) or len(frames) * frame_s >= max_s:
             break
     if on_level:

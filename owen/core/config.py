@@ -32,11 +32,30 @@ def _expand_env(value: Any) -> Any:
     return value
 
 
+# Upgrades keep the user's config.yaml. Where it still holds an old default (not a choice), use the new one.
+NEW_DEFAULTS: tuple[tuple[tuple[str, ...], Any, Any], ...] = (
+    (("llm", "routes", "fast"), "qwen/qwen4-35b-a3b", "meta/muse-ember-1.1"),
+    (("llm", "routes", "vision"), "qwen/qwen4-35b-a3b", "meta/muse-ember-1.1"),
+    (("llm", "routes", "control"), "anthropic/claude-haiku-5.5", "meta/muse-ember-1.1"),
+    (("voice", "silence_seconds"), 1.3, 1.0),
+)
+
+
+def upgrade(cfg: dict[str, Any]) -> dict[str, Any]:
+    for path, old, new in NEW_DEFAULTS:
+        node: Any = cfg
+        for key in path[:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict) and node.get(path[-1]) == old:
+            node[path[-1]] = new
+    return cfg
+
+
 def load_config(path: Path | None = None) -> dict[str, Any]:
     load_dotenv(ROOT / ".env")
     DATA.mkdir(exist_ok=True)
     with open(path or ROOT / "config.yaml", encoding="utf-8") as f:
-        return _expand_env(yaml.safe_load(f) or {})
+        return upgrade(_expand_env(yaml.safe_load(f) or {}))
 
 
 def setup_logging(level: int = logging.INFO) -> None:

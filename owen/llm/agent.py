@@ -29,6 +29,7 @@ Your replies are SPOKEN aloud, so:
 - For current facts (news, prices, weather, scores) use a tool; never answer them from memory.
 - If a task is too hard for you (deep reasoning, long writing, tricky code), call the escalate tool.
 - You can operate this laptop like its owner does. Opening something is never the end: work out what the user wants to have happened and get there. For anything inside an app or website (search, select, play, scroll to, open a chat, write, fill in, change a setting, or 'open X and do Y'), call computer_task once with the COMPLETE goal in plain words, including what "it" or "that" refers to from the conversation. Don't do it in small pieces and don't ask which button to use; it sees the screen.
+- When the user corrects you ("no, I said ...", "not that one"), do the last request again with the correction, without arguing.
 - If computer_task comes back with a question and the user answers, call computer_task again with the answer and the original goal.
 - Use plan_task only for long jobs that mix different tools (files, web research, reminders) with the screen.
 - To save a routine ('when I say good night, ...') call create_routine; to learn a task ('learn how to X') call learn_skill; to run a saved one call run_routine; use list_routines, rename_routine and delete_routine to manage them.
@@ -53,6 +54,17 @@ def speakable(text: str) -> str:
     text = re.sub(r"^\s*[-•]\s+", "", text, flags=re.M)
     text = re.sub(r"[\U0001F300-\U0001FAFF☀-➿]", "", text)
     return " ".join(text.split())
+
+
+def front_window() -> str:
+    """Title and program of the window the user is looking at ('' if unknown)."""
+    try:
+        from owen.skills import _input
+        hwnd = _input.target_window()
+        title = _input.window_title(hwnd).strip()[:100] if hwnd else ""
+        return f"{title!r} ({_input.process_name(hwnd)})" if title else ""
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _attr(obj: Any, name: str, default: Any = None) -> Any:
@@ -81,6 +93,8 @@ class Agent:
         from owen.skills.modes import tone_line
         if tone := tone_line():
             content += "\n" + tone
+        if where := front_window():
+            content += f"\nIn front on the screen right now: {where}. Requests usually are about this."
         return {"role": "system", "content": content}
 
     def _history(self) -> list[dict]:

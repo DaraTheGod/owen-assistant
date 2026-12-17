@@ -198,9 +198,13 @@ def open_windows_settings(page: str = "") -> str:
 async def run_task(context: dict, goal: str) -> str:
     """Look -> act -> check until the goal is done (see _operator.py)."""
     from owen.skills._operator import operate
-    if notify := context.get("notify"):
-        await notify("On it.")
-    return await operate(context, goal)
+    notify = context.get("notify")
+    said = asyncio.create_task(notify("On it.")) if notify else None      # talk and work at the same time
+    try:
+        return await operate(context, goal)
+    finally:
+        if said:
+            await asyncio.gather(said, return_exceptions=True)
 
 
 # ---------------------------------------------------------------- tools

@@ -1,0 +1,67 @@
+"""Careful listening: a cloud model hears the recording itself, knowing what is going on.
+
+Whisper (on the laptop) is instant but guesses from sound alone: "jar of love" became "chart of luck".
+This model also gets the situation - the app in front, the last few sentences, names the user uses - so it can
+choose the words that make sense. If it is slow or offline, Whisper's text is used.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import logging
+import re
+import wave
+from typing import Any
+
+import numpy as np
+
+from owen.llm.client import text_of
+
+log = logging.getLogger(__name__)
+
+RATE = 16000
+PROMPT = """You are the ears of {name}, a voice assistant on a laptop. Write down exactly what the user says in the audio, in English.
+The speaker has an accent and a cheap laptop microphone, with noise in the room. When a word is unclear, choose the one that sounds like it AND makes sense as something to say to the assistant in this situation (a song or video title, an app, a person, a button).
+Never answer, translate, explain or complete the sentence. Keep names and titles as they are normally written. If nobody speaks clearly, write only: NONE
+
+Situation:
+{situation}"""
+
+
+def wav_b64(audio: np.ndarray) -> str:
+    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+    if 0 < peak < 0.5:                             # a quiet laptop mic: bring it up to a normal level
+        audio = audio * min(20.0, 0.5 / peak)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def clean(text: str) -> str:
+    t = " ".join((text or "").split()).strip().strip('"“”').strip()
+    return "" if re.fullmatch(r"\W*none\W*", t, re.I) else t
+
+
+async def hear(llm: Any, audio: np.ndarray, situation: str, *, name: str = "Owen", timeout: float = 4.0) -> str | None:
+    """What was said, '' for no speech, or None when the cloud can't help (use Whisper's text)."""
+    if not (0.15 * RATE <= len(audio) <= 40 * RATE):
+        return None
+    messages = [
+        {"role": "system", "content": PROMPT.format(name=name, situation=situation or "nothing special")},
+        {"role": "user", "content": [
+            {"type": "input_audio", "input_audio": {"data": wav_b64(audio), "format": "wav"}}]}]
+    try:
+        res = await asyncio.wait_for(llm.chat("ears", messages, essential=False), timeout=timeout)
+    except Exception as e:  # noqa: BLE001 - hearing must never break: fall back to the laptop
+        log.info("cloud hearing unavailable (%s)", type(e).__name__)
+        return None
+    text = clean(text_of(res))
+    # A 2-second clip can't hold 60 words: that is the model talking, not the user.
+    if len(text.split()) > 6 + 5 * len(audio) / RATE:
+        return None
+    return text

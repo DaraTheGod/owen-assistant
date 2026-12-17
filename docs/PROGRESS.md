@@ -41,11 +41,14 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **241bf20**. Local, not pushed: f954cc8 (installer notes), operator loop commit.
+- Pushed up to: **241bf20**. Local, not pushed: f954cc8, 4ff66bf, and the hearing/interrupt/speed commit.
 
 ## Known issues / notes
+- Talking over Owen (`owen/voice/aec.py`): echo canceller + detector. Tested with simulated voices and the laptop's real echo; needs the user's own voice. `voice.barge_in: false` turns it off. Confirm questions can't be interrupted; their yes/no uses local Whisper only.
+- Accepted commands, and for 90 s after talking other sentences, are sent as audio to the ears model (`voice.cloud_ears: false` = laptop only).
+- Over the monthly budget, screen control and cloud ears stop; the cheap brain keeps answering.
 - 2026-12-17 bug: in the YouTube app window `search_in_app` picked Chrome's hidden address bar, pressed Ctrl+A on the page and reported success. The word-list/shortcut search was deleted; `search_in_app` and `computer_task` now use the operator loop.
-- `control` model: anthropic/claude-haiku-5.5 (default also in `client.py`, because upgrades keep the old config.yaml). ~$0.0005 per step.
+- Models (measured 2026-12-17, see docs/reports/2026-12-17-models.md): brain, vision and screen control = meta/muse-ember-1.1; ears = xiaomi/mimo-v2.6-flash (fallback qwen3.8-omni-flash, then local Whisper). `config.py: NEW_DEFAULTS` moves old defaults in an installed config.yaml forward.
 - For 90 s after a conversation, an overheard sentence without "Owen" goes to the small model as text to decide if it was meant for Owen (`voice.smart_follow_up: false` turns it off).
 - Wake word model `models/hey_owen.onnx` is custom; spoken "Owen, ..." and Ctrl+Alt+O are fallbacks.
 - Items 1–6 are tested with unit tests; real-laptop feedback from the user still pending.

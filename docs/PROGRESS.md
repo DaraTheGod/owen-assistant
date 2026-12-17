@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **377 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-17 · Tests: **402 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -37,13 +37,30 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 | 10 | setup.exe installer (start with Windows + on/off toggle) | ✅ built: `dist\OwenSetup.exe` (~131 MB) via PyInstaller 6.22 + Inno Setup 6.7 (user install). Rebuild: `.venv\Scripts\pyinstaller packaging\owen.spec --noconfirm` then `ISCC.exe packaging\owen.iss` | see Git |
 
 ## Next steps, in order
+0. Agent work (2026-12-17), still open:
+   - Spotify from screen control: opened but did not get to playing (laptop was short of virtual memory then). Retest.
+   - Not run live yet: zoom, "stuck on screen, then the agent looks up how", adding to a finished task by voice.
+   - Goals to run next: a poster with Photopea (Photoshop is not installed; a first try ran out of rounds); Settings; Word editing.
+     `Documents/Owen test` is only test material. Close every window after a test: the laptop has little free memory.
+   - MCP servers as extra tools: small stdio client (no new package), read-only tools free, the rest asks first. Ask the user which.
+   - Music/video understanding and live screen text: ask the user first (cost, privacy).
+   - Hearing: "find some news" was heard right by local Whisper and changed to "find something new" by the cloud ears (user's log
+     13:28). Idea: when the two differ in a word that matters, give both to the brain. The user said: only a report, don't change yet.
 1. User tries real tasks in the installed build; fix from `data/owen.log` (lines starting `operator:`).
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5 and the speed/stop/ads commit.
+- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5, 60fbbea and the agent commit.
 
 ## Known issues / notes
+- The agent (`do_task`: `planner.py` + `_worker.py`, replaces `plan_task`): reads the facts first (open windows, installed apps, folders),
+  writes a plan with one checkable end result, uses all tools, adapts, looks up how when stuck, has its result checked by a second model
+  call (with a picture if the screen was used), closes windows it opened itself, ends on a "no", and keeps the task for 30 minutes so an
+  answer, an addition or a change continues it. Live: web research, Word file, opened (33 s, ~1 cent); 11 messy files sorted and verified
+  (20 s); missing folder: searched, then asked; Calculator and Notepad (31 s).
+- `files.py`: read/write (.docx, .xlsx with formulas, .txt, .csv, .md, .html), folders, copy, move; replacing and deleting ask first.
+  System folders, programs/scripts and key files are closed. `find_app`/`open_app` never type into Windows search any more.
+- A window showing a file with keys is never photographed or read.
 - Speed (measured live): "what do you see" ~10 s -> ~3.4 s, research 46 s -> ~12 s on a slow site. How: shorter pause before answering
   (0.8 s), cloud hearing starts during the pause, Muse thinks `minimal`, a finished tool answer is spoken as it is (`last_step`),
   one slow web page or model call can no longer hold everything up (whole-call time limits).

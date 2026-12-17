@@ -327,6 +327,18 @@ def wheel(clicks: int) -> bool:
     return _send(_mouse(MOUSEEVENTF_WHEEL, int(clicks) * WHEEL_DELTA))
 
 
+def ctrl_wheel(clicks: int) -> bool:
+    """One notch of the wheel with Ctrl held: zooms browsers, Office, PDF viewers and pictures."""
+    ctrl = _vk("ctrl")
+    return _send(_key(ctrl), _mouse(MOUSEEVENTF_WHEEL, int(clicks) * WHEEL_DELTA), _key(ctrl, flags=KEYEVENTF_KEYUP))
+
+
+def centre_of(hwnd: int) -> tuple[int, int]:
+    r = wintypes.RECT()
+    ctypes.windll.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
+    return (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+
 def smooth_steps(clicks: int, step: int = 24) -> list[int]:
     """Split `clicks` notches into small wheel deltas with an ease-in-out curve: slow, fast, slow.
     The parts add up to exactly clicks * WHEEL_DELTA."""

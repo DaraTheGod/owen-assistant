@@ -169,6 +169,10 @@ RULES: list[Rule] = [
     # screen: scroll / keys / click
     (_r(r"scroll( the page| it)? (?P<d>up|down)( (?P<a>a bit|a little|a lot|more|a little more|a bit more))?"),
      lambda m: Match("scroll", {"direction": m.group("d"), **({"amount": m.group("a")} if m.group("a") else {})})),
+    (_r(r"zoom (?P<s>(the |my )?(whole )?screen )?(?P<d>in|out)( (?P<a>a bit|a little|a lot|more))?( on)?( the (page|screen)| it)?"),
+     lambda m: Match("zoom", {"direction": m.group("d"), **({"amount": m.group("a")} if m.group("a") else {}),
+                              **({"target": "screen"} if m.group("s") else {})})),
+    (_r(r"(reset|undo)( the)? zoom|(back to )?(normal|original) (size|zoom)"), lambda m: Match("zoom", {"direction": "reset"})),
     (_r(r"(?P<d>page) (?P<dir>up|down)"), lambda m: Match("press_key", {"key": f"page {m.group('dir')}"})),
     (_r(r"(go )?(?P<d>up|down) (a bit|a little|a lot|more)"),
      lambda m: Match("scroll", {"direction": m.group("d"), "amount": m.group(3)})),

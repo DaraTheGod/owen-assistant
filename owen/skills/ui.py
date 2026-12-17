@@ -229,7 +229,11 @@ def setup(context: dict) -> list[Tool]:
         if background and jobs:
             job = jobs.start(f"Computer task: {goal[:40]}", lambda: run_task(context, goal))
             return f"Working on it in the background (task {job.id}). I'll tell you when it's done."
-        return await run_task(context, goal)
+        result = await run_task(context, goal)
+        if not context.get("in_task") and result.startswith(("I'm stuck", "That took too long", "I couldn't finish")):
+            from owen.skills import planner       # don't give up: think, look up how, try another way
+            return await planner.run_task(context, goal, f"A first try on the screen ended like this: {result}")
+        return result
 
     async def search_t(query: str = "") -> str:
         query = (query or "").strip()

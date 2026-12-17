@@ -31,8 +31,8 @@ ALIASES: dict[str, str] = {
     "camera": "microsoft.windows.camera:", "store": "ms-windows-store:",
     "mail": "outlookmail:", "calendar": "outlookcal:", "clock": "ms-clock:",
     "bluetooth": "ms-settings:bluetooth", "wifi": "ms-settings:network-wifi",
-    "vs code": "code", "vscode": "code", "visual studio code": "code",
 }
+SPOKEN_NAMES = {"vs code": "Visual Studio Code", "vscode": "Visual Studio Code"}
 URI_SCHEMES: dict[str, str] = {
     "telegram": "tg://", "spotify": "spotify:", "discord": "discord://",
     "steam": "steam://open/main", "zoom": "zoommtg://", "teams": "msteams:",
@@ -68,8 +68,8 @@ def best_match(query: str, names: list[str], cutoff: float = 0.75) -> str | None
     words = sorted((n for n in names if q in [norm(w) for w in re.split(r"\W+", n)]), key=len)
     if words:
         return words[0]
-    if len(q) >= 4:
-        contains = sorted((n for k, n in by_norm.items() if q in k), key=len)
+    if len(q) >= 4:                               # 'teams' in 'Microsoft Teams (work)', but never 'word' in 'Password'
+        contains = sorted((n for n in names if any(norm(n[m.start():]).startswith(q) for m in re.finditer(r"\b\w", n))), key=len)
         if contains:
             return contains[0]
     close = difflib.get_close_matches(q, list(by_norm), n=1, cutoff=cutoff)
@@ -127,12 +127,56 @@ def launch(target: str) -> None:
         subprocess.Popen(target, shell=True, creationflags=NO_WINDOW)
 
 
-def search_and_launch(name: str) -> None:
-    _input.tap("win")
-    time.sleep(0.6)
-    _input.type_text(name)
-    time.sleep(0.9)
-    _input.tap("enter")
+def _handles(uri: str) -> bool:
+    """Is there a program for this kind of link ('tg://')? Otherwise Windows pops up a question."""
+    import winreg
+    try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, uri.split(":")[0] or "?"))
+        return True
+    except OSError:
+        return False
+
+
+def registered_app(name: str) -> str | None:
+    """Programs Windows knows by their file ('winword.exe') even without a Start menu entry, like Word."""
+    import winreg
+    for exe in (PROCESS_NAMES.get(name.strip().lower()) or [norm(name)]):
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                path = winreg.QueryValue(root, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}.exe").strip('"')
+            except OSError:
+                continue
+            if path and Path(os.path.expandvars(path)).exists():
+                return os.path.expandvars(path)
+    return None
+
+
+def find_app(name: str) -> str:
+    """Is it installed? Checked before anything is opened or clicked."""
+    name = SPOKEN_NAMES.get(name.strip().lower(), name)
+    key = name.strip().lower()
+    if key in ALIASES or _handles(URI_SCHEMES.get(key, "")):
+        return f"Yes, {name} is on this laptop. open_app opens it."
+    names = list(dict.fromkeys([*start_menu_shortcuts(), *start_apps()]))
+    hit = best_match(name, names)
+    if hit:
+        return f"Yes, installed as '{hit}'. open_app opens it."
+    if registered_app(name):
+        return f"Yes, {name} is installed. open_app opens it."
+    near = difflib.get_close_matches(name, names, n=3, cutoff=0.6)
+    return f"No, there is no app called {name} on this laptop." + (f" Similar names: {', '.join(near)}." if near else "")
+
+
+def apps_named_in(text: str) -> list[str]:
+    """Installed apps whose whole name is in the text ('open Telegram and ...' -> ['Telegram Desktop'])."""
+    words = f" {' '.join(re.findall(r'[a-z0-9+#]+', text.lower()))} "
+    found = []
+    for n in dict.fromkeys([*start_menu_shortcuts(), *start_apps()]):
+        parts = re.findall(r"[a-z0-9+#]+", n.lower())
+        short = " ".join(p for p in parts if p not in ("desktop", "app", "microsoft", "google"))
+        if len(short) > 2 and (f" {' '.join(parts)} " in words or f" {short} " in words):
+            found.append(n)
+    return found[:8]
 
 
 def open_installed_app(name: str) -> str | None:
@@ -153,6 +197,7 @@ def open_installed_app(name: str) -> str | None:
 
 
 def open_app(name: str) -> str:
+    name = SPOKEN_NAMES.get(name.strip().lower(), name)
     key = name.strip().lower()
     if key in ALIASES:
         launch(ALIASES[key])
@@ -167,14 +212,18 @@ def open_app(name: str) -> str:
     if hit:
         subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{apps[hit]}"])
         return f"Opening {hit}."
-    if key in URI_SCHEMES:
+    if path := registered_app(name):
+        launch(path)
+        return f"Opening {name}."
+    if _handles(URI_SCHEMES.get(key, "")):
         try:
             os.startfile(URI_SCHEMES[key])
             return f"Opening {name}."
         except OSError:
             pass
-    search_and_launch(name)
-    return f"I couldn't find {name} directly, so I searched for it in Start."
+    near = difflib.get_close_matches(name, list(dict.fromkeys([*lnks, *apps])), n=2, cutoff=0.6)
+    return (f"I can't find an app called {name} on this laptop. "
+            + (f"Did you mean {' or '.join(near)}?" if near else "Shall I try its website instead?"))
 
 
 def close_app(name: str) -> str:
@@ -315,6 +364,8 @@ def setup(context: dict) -> list[Tool]:
     tools = [
         tool("open_app", "Open an application by name (e.g. Telegram, Chrome, VS Code, Settings).",
              {"name": {"type": "string"}}, describe=lambda a: f"open {a.get('name')}")(open_app),
+        tool("find_app", "Check if an app is installed on this laptop, and under which name.",
+             {"name": {"type": "string"}})(find_app),
         tool("close_app", "Close a running application by name.", {"name": {"type": "string"}},
              safety=Safety.NOTIFY, describe=lambda a: f"Closing {a.get('name')}")(close_app),
         tool("volume", "Change system volume. action: up, down, set, mute, unmute. amount is percent.",

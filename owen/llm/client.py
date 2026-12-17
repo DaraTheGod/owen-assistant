@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 DEFAULT_ROUTES = {"control": "meta/muse-ember-1.1",      # sees the screen and picks the next action
                   "ears": "xiaomi/mimo-v2.6-flash"}             # hears the recording itself
 ROUTE_OPTIONS: dict[str, dict] = {"control": {"max_tokens": 1200, "temperature": 0.2, "timeout": 15},
+                                  "task": {"max_tokens": 6000, "temperature": 0.3, "timeout": 60},
+                                  "check": {"max_tokens": 1000, "temperature": 0.0, "timeout": 30},
                                   "reading": {"max_tokens": 1500, "temperature": 0.3, "timeout": 60},
                                   "search": {"max_tokens": 1000, "temperature": 0.0, "timeout": 20},
                                   "ears": {"max_tokens": 300, "temperature": 0.0}}
@@ -28,6 +30,8 @@ ROUTE_FALLBACK = {"ears": ["qwen/qwen3.8-omni-flash"]}          # the normal fal
 # Thinking before answering costs seconds. These models are told how much of it we want.
 REASONING = {"xiaomi/mimo-v2.6-flash": {"enabled": False}, "qwen/qwen3.8-omni-flash": {"enabled": False},
              "meta/muse-ember-1.1": {"effort": "minimal"}}
+# Planning a whole task and judging its result are worth a moment of thought.
+THINK_MORE = {"task": {"effort": "low"}, "check": {"effort": "low"}}
 
 
 class BudgetExceeded(RuntimeError):
@@ -173,7 +177,8 @@ class LLMClient:
                 if plugins:
                     kwargs["extra_body"]["plugins"] = plugins
                 if model in REASONING:
-                    kwargs["extra_body"]["reasoning"] = REASONING[model]
+                    more = THINK_MORE.get(route) if "effort" in REASONING[model] else None
+                    kwargs["extra_body"]["reasoning"] = more or REASONING[model]
             start = time.monotonic()
             try:
                 # the library's timeout restarts with every byte (keep-alives), so the whole call gets a limit too

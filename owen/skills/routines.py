@@ -17,14 +17,14 @@ from pathlib import Path
 from typing import Any
 
 from owen.core.safety import Safety
-from owen.skills import planner
+from owen.skills import _steps
 from owen.skills.base import ToolRegistry, tool
 
 log = logging.getLogger(__name__)
 
 ROUTINE_TOOLS = {"create_routine", "list_routines", "rename_routine",
                  "delete_routine", "run_routine", "learn_skill"}
-BLOCKED = planner.EXCLUDED | ROUTINE_TOOLS
+BLOCKED = _steps.EXCLUDED | ROUTINE_TOOLS
 
 
 def _norm(text: str) -> str:
@@ -126,7 +126,7 @@ def _allowed(context: dict) -> ToolRegistry:
 
 
 def _agent(context: dict, system_text: str):
-    agent = planner._make_step_agent(context, system_text)
+    agent = _steps.make_step_agent(context, system_text)
     agent.tools = _allowed(context)
     return agent
 
@@ -215,7 +215,7 @@ def setup(context: dict) -> list:
     context["routine_store"] = store
 
     async def say(text: str) -> None:
-        await planner._say(context, text)
+        await _steps.say(context, text)
 
     def read_back(steps: list[dict], reg: ToolRegistry) -> str:
         parts = []
@@ -342,7 +342,7 @@ def setup(context: dict) -> list:
         except AllModelsFailed:
             return "I can't reach any of my models at the moment."
         low = reply.lower()
-        if planner._declined(messages):
+        if _steps.declined(messages):
             return "You didn't confirm a step, so I didn't save the skill."
         if low.startswith("question:") or "i'm stuck" in low:
             return reply + " (I didn't save the skill.)"

@@ -266,12 +266,19 @@ def settle(timeout: float = 2.5) -> None:
         time.sleep(0.25)
 
 
+# Files that hold keys, as an editor shows them in its title.
+_SECRET_FILE = re.compile(r"(^|[^\w.])\.env\b|\bid_(rsa|ed25519)\b|\.(pem|pfx|kdbx)\b", re.I)
+
+
 def observe() -> View:
     hwnd = int(_input.target_window() or 0)
     if not hwnd:
         return View()
     _input.focus_window(hwnd)                     # what we photograph must be what we act on
     v = View(hwnd, _input.window_title(hwnd), _input.process_name(hwnd), _on_desktop(_window_rect(hwnd)))
+    if _SECRET_FILE.search(v.title):              # keys and passwords are never photographed or sent anywhere
+        v.title = "(a private file; its content is hidden from you. Open the app you need with open_app)"
+        return v
     if "youtube" in v.title.lower():
         v.ad = _ads.showing(hwnd)
         if v.ad:
@@ -510,6 +517,7 @@ _SECRET = re.compile(r"\b(password|passcode|pin code|cvv|cvc|card number|securit
 # Where Enter sends something to other people, unless it is the search field.
 _MESSAGING = re.compile(r"telegram|whatsapp|messenger|discord|slack|teams|signal|viber|skype|instagram|"
                         r"outlook|gmail|\bmail\b|\bchat\b", re.I)
+_LOCAL_WORK = {"explorer.exe", "excel.exe", "winword.exe", "powerpnt.exe", "notepad.exe", "mspaint.exe", "calculatorapp.exe"}
 _COMMAND_LINES = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe",
                   "regedit.exe", "mmc.exe"}
 
@@ -766,8 +774,8 @@ class Operator:
             return "Error: running commands in a terminal is not allowed here."
         what = f"pressed {'+'.join(keys)}"
         deletes = "delete" in keys and self.view.process == "explorer.exe"
-        # In File Explorer Enter only finishes a name; everywhere else typed text might be a message.
-        sends = "enter" in keys and bool(self.draft) and self.view.process != "explorer.exe"
+        # In these programs Enter only finishes a name, a cell or a line; elsewhere typed text might be a message.
+        sends = "enter" in keys and bool(self.draft) and self.view.process.lower() not in _LOCAL_WORK
         if not await self._allowed(a, f"Press {'+'.join(keys)} in {self.view.title[:50]}", deletes or sends,
                                    self.draft if sends else ""):
             return "DECLINED by the user."

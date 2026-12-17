@@ -111,17 +111,19 @@ async def hello(llm: Any, memory: Any, about: str, path: Path, title: str = "", 
     except Exception:  # noqa: BLE001
         gone, talk = None, ""
     who = f", {title}" if title else ""
+    angle = random.choice(ANGLES)                  # the hour only when it is the subject, else every hello is about it
+    when = f"Now: {now:%A %H:%M} ({part_of_day(now)}). " if "time of day" in angle or "the hour" in angle else ""
     text = ""
     try:
         res = await asyncio.wait_for(llm.chat("fast", [
             {"role": "system", "content": (
                 "You are Owen, a personal assistant on the user's laptop: calm, warm, dry humour. You were just started. Say hello "
                 "like a person who knows them would: one or two short spoken sentences, 18 words at most. Don't introduce "
-                "yourself, don't say your name, mention the hour only if asked to below, don't list what you can do, no 'How can I help'. Don't claim anything you don't "
+                "yourself, don't say your name, don't say how late or early it is unless the time is given below, don't list what you can do, no 'How can I help'. Don't claim anything you don't "
                 "know (weather, plans, how their day was). Don't recite their profile. Reply with the greeting only.")},
             {"role": "user", "content": (
-                f"Now: {now:%A %H:%M} ({part_of_day(now)}). {_ago(gone)}.\nAbout them: {about[:1200] or 'nothing yet'}\n"
-                f"Last talk:\n{talk or '(none)'}\n\nThis time: {random.choice(ANGLES)}.\n"
+                f"{when}{_ago(gone)}.\nAbout them: {about[:1200] or 'nothing yet'}\n"
+                f"Last talk:\n{talk or '(none)'}\n\nThis time: {angle}.\n"
                 "Greetings you used before, say something different:\n" + "\n".join(f"- {g}" for g in old))}],
             essential=False), limit)
         text = speakable(text_of(res)).strip('" ')

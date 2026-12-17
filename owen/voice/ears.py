@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 RATE = 16000
 PROMPT = """You are the ears of {name}, a voice assistant on a laptop. Write down exactly what the user says in the audio, in English.
 The speaker has an accent and a cheap laptop microphone, with noise in the room. When a word is unclear, choose the one that sounds like it AND makes sense as something to say to the assistant in this situation (a song or video title, an app, a person, a button).
+The situation only helps with names and unclear words. People change the subject all the time: if you hear "some news", write "some news", also when the talk was about something else.
 Never answer, translate, explain or complete the sentence. Keep names and titles as they are normally written. If nobody speaks clearly, write only: NONE
 
 Situation:
@@ -40,6 +41,17 @@ def wav_b64(audio: np.ndarray) -> str:
         w.setframerate(RATE)
         w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
     return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+_SMALL = frozenset("a an the to for of in on at is it i you me my can could would please so and oh well uh um owen hey ok okay "
+                   "do does just now that this".split())
+
+
+def differs(a: str, b: str) -> bool:
+    """Do the two hearings differ in a word that carries meaning ('news' / 'something new')?"""
+    def words(t: str) -> set[str]:
+        return set(re.findall(r"[a-z0-9']+", t.lower())) - _SMALL
+    return words(a) != words(b)
 
 
 def clean(text: str) -> str:

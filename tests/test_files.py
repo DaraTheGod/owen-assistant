@@ -93,3 +93,13 @@ def test_excel_file_with_a_live_total(home: Path) -> None:
         sheet = z.read("xl/worksheets/sheet1.xml").decode()
     assert "<f>SUM(B2:B3)</f>" in sheet and "<v>150.5</v>" in sheet and "Food, drinks" in sheet
     assert "<f>WEBSERVICE" not in sheet           # a formula that reaches the internet stays plain text
+
+
+def test_updates_only_its_own_files(home: Path) -> None:
+    files.write_file("Desktop/b.xlsx", "Item,Amount\nRent,200\nTotal,=SUM(B2:B2)")
+    assert files.write_file("Desktop/b.xlsx", "Item,Amount\nRent,200\nInternet,20\nTotal,=SUM(B2:B3)", update=True).startswith("Updated")
+    text = files.read_file("Desktop/b.xlsx")      # and it can read it back, formula included
+    assert "Internet, 20" in text and "[=SUM(B2:B3)]" in text and not (home / "desktop" / "b (2).xlsx").exists()
+    mine = home / "desktop" / "mine.txt"
+    mine.write_text("the user's", "utf-8")
+    assert files.write_file("Desktop/mine.txt", "x", update=True).startswith("Error") and mine.read_text("utf-8") == "the user's"

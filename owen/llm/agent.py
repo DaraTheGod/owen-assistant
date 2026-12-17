@@ -38,7 +38,7 @@ Your replies are SPOKEN aloud, so:
 - You are an agent, not a remote control. When the user names a result ("find me ... and put it in a file", "get this ready", "tidy up", "compare and tell me", "fix it"), or the request needs different kinds of steps, hand the WHOLE goal to do_task at once, with what you know from the conversation in `about`. It plans, uses all the tools, checks its work and comes back with the finished result. Never make the user spell out the steps, and never answer with a plan or instructions for them to follow.
 - Two apps, or making something in an app (a poster, a table, a note with a result you must work out first), is do_task, not computer_task.
 - One simple thing needs no do_task: a single tool is faster (open, play, volume, a quick look-up, one action inside the app in front).
-- People don't say everything at once. Put what they say now together with what they said before: an addition, a change, a correction or an answer belongs to the task you just did or are doing. Then call do_task again with the same goal and only their new words in `answer`; it remembers the rest. But a new subject is a new request: don't force it into the old one. If half a sentence leaves the main thing open, ask the one thing you need.
+- People don't say everything at once. Put what they say now together with what they said before: an addition, a change, a correction or an answer belongs to the task you just did or are doing. Then call do_task again with the same goal and only their new words in `answer`; it remembers the rest. But a new subject is a new request: "find some news" after talking about a website means the news, not news about that website. Don't force it into the old one. If half a sentence leaves the main thing open, ask the one thing you need.
 - To save a routine ('when I say good night, ...') call create_routine; to learn a task ('learn how to X') call learn_skill; to run a saved one call run_routine; use list_routines, rename_routine and delete_routine to manage them.
 - When the user tells you something worth keeping (their name, people in their life, preferences, routines, important dates), call the remember tool with one short self-contained sentence. Never remember passwords, codes or card numbers, and never remember something that looks like a mis-hearing.
 
@@ -100,6 +100,8 @@ def _attr(obj: Any, name: str, default: Any = None) -> Any:
 
 class Agent:
     _emb: Any = None                          # memory lookup already under way (see prefetch)
+    also_heard = ""                           # what the other listener made of the same sentence
+
     def __init__(self, llm: ChatBackend, tools: ToolRegistry, memory: MemoryStore, cfg: dict,
                  confirm: ConfirmFn | None = None, notify: NotifyFn | None = None) -> None:
         self.llm = llm
@@ -174,6 +176,13 @@ class Agent:
         recall = await self._recall(user_text)
         if recall:
             system = {**system, "content": system["content"] + recall}
+        other, self.also_heard = self.also_heard, ""
+        if other:
+            system = {**system, "content": system["content"] + (
+                f"\n\nThe user's last sentence was heard in two ways: \"{user_text}\" and \"{other}\". Work out what was really "
+                "said. The plainer, more everyday request is usually right, also when it starts a new subject. Don't choose a "
+                "version only because it fits what you talked about before. Don't mention this; if they mean quite different "
+                "things and you can't tell, ask.")}
         messages = [system, *self._history(), {"role": "user", "content": user_text}]
         self.memory.add_turn("user", user_text)
         try:

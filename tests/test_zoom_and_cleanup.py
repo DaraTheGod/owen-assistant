@@ -23,14 +23,17 @@ def test_zoom_turns_the_wheel(monkeypatch) -> None:
     assert zoom.zoom("out", "a lot") == "Zoomed out." and turns == [-1] * 5
 
 
-def test_only_its_own_windows_can_be_closed(monkeypatch) -> None:
+def test_closes_what_it_opened_and_keeps_the_result(monkeypatch) -> None:
     import ctypes
     closed: list[int] = []
     monkeypatch.setattr(ctypes.windll.user32, "PostMessageW", lambda h, *a: closed.append(h.value), raising=False)
     w = _worker.Worker({"llm": FakeLLM(), "tools": ToolRegistry()}, "x")
-    w.before = {1}
-    monkeypatch.setattr(_worker, "_windows", lambda: [(1, "My notes - Word"), (2, "Search - Chrome"), (3, "Result - Word")])
-    w._close(["My notes", "Search"])
+    now = [(1, "My own notes - Word")]
+    monkeypatch.setattr(_worker, "_windows", lambda: list(now))
+    w._notice()                                   # nothing opened yet: the user's windows are never ours
+    w.opening = (_worker.time.monotonic(), {1})
+    now += [(2, "Search - Chrome"), (3, "Budget.xlsx - Excel")]
+    w._tidy(["Budget.xlsx"])
     assert closed == [2]
 
 

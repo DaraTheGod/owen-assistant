@@ -177,6 +177,9 @@ def _xlsx(text: str) -> bytes:
     return buf.getvalue()
 
 
+_made: dict[Path, int] = {}                       # files written by Owen himself, and when: those he may update
+
+
 def _save(p: Path, content: str) -> str:
     if p.suffix.lower() in _PROGRAMS:
         return "Error: I don't write programs or scripts this way. For code, use the coding tools."
@@ -185,13 +188,19 @@ def _save(p: Path, content: str) -> str:
     p.parent.mkdir(parents=True, exist_ok=True)
     data = _docx(content) if p.suffix.lower() == ".docx" else _xlsx(content) if p.suffix.lower() == ".xlsx" else content.encode("utf-8-sig" if p.suffix.lower() == ".csv" else "utf-8")
     p.write_bytes(data)
-    return f"Saved {p} ({len(content.split())} words)."
+    _made[p] = p.stat().st_mtime_ns
+    kind = {".xlsx": "a real Excel workbook; formulas work", ".docx": "a real Word document"}.get(p.suffix.lower(), "text")
+    return f"Saved {p} ({kind}, {len(content.split())} words)."
 
 
 # ---------------------------------------------------------------- the tools
-def write_file(path: str, content: str) -> str:
+def write_file(path: str, content: str, update: bool = False) -> str:
     p = _writable(path)
     p = p if p.suffix else p.with_suffix(".txt")
+    if update and p.is_file():
+        if _made.get(p) != p.stat().st_mtime_ns:      # the user's own, or changed by them since
+            return f"Error: {p} is not a file I made, or it was changed since. Use replace_file, which asks first."
+        return _save(p, content).replace("Saved", "Updated", 1)
     return _save(free_name(p), content)
 
 
@@ -286,12 +295,13 @@ def setup(context: dict) -> list[Tool]:
         return run
     where = "Path like Desktop/plan.docx, Documents/Trip/list.txt or a full path"
     return [
-        tool("read_file", "Read the text of a file (Word, PDF, text, csv, code). Long files come in parts.",
+        tool("read_file", "Read the text of a file (Word, Excel, PowerPoint, PDF, text, csv, code). Long files come in parts.",
              need("path", path={**s, "description": where}, start={"type": "integer"}))(guarded(read_file)),
         tool("list_folder", "List what is in a folder, newest first.", need("path", path={**s, "description": where}))(guarded(list_folder)),
         tool("write_file", "Create a new file with finished content: .docx (Word; # headings, - bullets, **bold**), .xlsx (Excel; comma-separated "
-             "lines, formulas like =SUM(B2:B5)), .txt, .md, .csv, .html. Never overwrites: a taken name gets a number. Returns the real path.",
-             need("path", "content", path={**s, "description": where}, content={**s, "description": "The complete text"}), safety=Safety.NOTIFY,
+             "lines, formulas like =SUM(B2:B5)), .txt, .md, .csv, .html. Never overwrites: a taken name gets a number. To change "
+             "a file you made yourself, give the same path, the whole new content and update=true. Returns the real path.",
+             need("path", "content", path={**s, "description": where}, content={**s, "description": "The complete text"}, update={"type": "boolean"}), safety=Safety.NOTIFY,
              describe=lambda a: f"Writing {_name(a)}")(guarded(write_file)),
         tool("replace_file", "Replace the whole content of an existing file. Asks the user first.",
              need("path", "content", path=s, content=s), safety=Safety.CONFIRM, describe=lambda a: f"Replace what is in {_name(a)}.")(guarded(replace_file)),

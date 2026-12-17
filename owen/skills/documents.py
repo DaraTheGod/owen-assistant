@@ -76,6 +76,40 @@ def docx_text(path: Path) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", xml)).strip()
 
 
+def xlsx_text(path: Path) -> str:
+    """Every sheet as comma-separated lines; a cell with a formula shows it: '420 [=SUM(B2:B6)]'."""
+    def plain(x: str) -> str:
+        return html.unescape(re.sub(r"<[^>]+>", "", x))
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        shared = [plain(s) for s in re.findall(r"<si>(.*?)</si>", z.read("xl/sharedStrings.xml").decode("utf-8"), re.S)] \
+            if "xl/sharedStrings.xml" in names else []
+        out = []
+        for n in sorted(n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)):
+            out.append(f"[{Path(n).stem}]")
+            for row in re.findall(r"<row\b[^>]*>(.*?)</row>", z.read(n).decode("utf-8"), re.S):
+                cells = []
+                for attrs, body in re.findall(r"<c\b([^>]*?)(?:/>|>(.*?)</c>)", row, re.S):
+                    v = re.search(r"<v[^>]*>(.*?)</v>", body, re.S)
+                    f = re.search(r"<f[^>]*>(.*?)</f>", body, re.S)
+                    text = plain(v.group(1)) if v else plain(body.replace(f.group(0), "") if f else body)
+                    if 't="s"' in attrs and text.isdigit() and int(text) < len(shared):
+                        text = shared[int(text)]
+                    cells.append((text + f" [={plain(f.group(1))}]").strip() if f else text)
+                out.append(", ".join(cells))
+    return "\n".join(out)
+
+
+def pptx_text(path: Path) -> str:
+    with zipfile.ZipFile(path) as z:
+        slides = sorted((n for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
+        out = []
+        for i, n in enumerate(slides, 1):
+            xml = re.sub(r"</a:p>", "\n", z.read(n).decode("utf-8", errors="replace"))
+            out.append(f"[slide {i}]\n" + html.unescape(re.sub(r"<[^>]+>", "", xml)).strip())
+    return "\n".join(out)
+
+
 def pdf_text(path: Path) -> str:
     try:
         from pypdf import PdfReader  # optional dependency
@@ -100,6 +134,10 @@ def load(source: str) -> tuple[str, str]:
     ext = path.suffix.lower()
     if ext == ".docx":
         return path.name, docx_text(path)
+    if ext == ".xlsx":
+        return path.name, xlsx_text(path)
+    if ext == ".pptx":
+        return path.name, pptx_text(path)
     if ext == ".pdf":
         return path.name, pdf_text(path)
     if ext in {".txt", ".md", ".csv", ".log", ".json", ".py", ".html", ".xml", ".yaml", ".yml"}:

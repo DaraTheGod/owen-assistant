@@ -1,6 +1,8 @@
 """Hearing with context, talking over Owen, quick turn ends - no microphone, speakers or network."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import asyncio
 
 import numpy as np
@@ -112,8 +114,9 @@ async def test_listen_uses_the_better_ear(memory):
     memory.add_turn("user", "Open YouTube.")
     memory.add_turn("assistant", "YouTube's open. What shall I play?")
     o = owen(memory, "Search chart of luck.", "Search Jar of Love.")
+    o.agent = SimpleNamespace()
     assert await o.listen(1) == "Search Jar of Love."
-    assert "What shall I play" in o.llm.calls[0][1][0]["content"]
+    assert "What shall I play" in o.llm.calls[0][1][0]["content"] and o.agent.also_heard == "Search chart of luck."
 
 
 async def test_simple_commands_and_laptop_only_mode_stay_local(memory):
@@ -283,3 +286,23 @@ def test_a_finished_sentence_waits_less():
         record_utterance(M(), min_rms=0.01, complete=lambda a: answer)
         return n[0] - 20
     assert frames_used(True) < frames_used(0.8) < frames_used(False)
+
+
+def test_two_hearings_that_differ_are_noticed() -> None:
+    from owen.voice.ears import differs
+    assert differs("So, can you help me find something new?", "So, can you help me find some news?")
+    assert not differs("Open YouTube, please.", "open YouTube")
+
+
+async def test_the_brain_sees_both_hearings_once(tmp_path) -> None:
+    from owen.llm.agent import Agent
+    from owen.memory.store import MemoryStore
+    from owen.skills.base import ToolRegistry
+    from tests.conftest import FakeLLM, reply
+    llm = FakeLLM(reply("Here is the news."), reply("Sure."))
+    agent = Agent(llm, ToolRegistry(), MemoryStore(tmp_path / "m.db"), {})
+    agent.also_heard = "find some news"
+    await agent.respond("find something new")
+    await agent.respond("thanks")
+    assert "find some news" in llm.calls[0][1][0]["content"]
+    assert "heard in two ways" not in llm.calls[1][1][0]["content"]

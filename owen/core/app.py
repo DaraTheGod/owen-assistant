@@ -471,6 +471,9 @@ class Owen:
                             name=self.cfg.get("assistant", {}).get("name", "Owen"))
         if better and better != text:
             log.info("ears: %r (laptop heard %r)", better, text)
+        from owen.voice.ears import differs
+        # Neither is always right: the brain sees both and takes the one that makes sense.
+        self.agent.also_heard = text if better and differs(better, text) else ""
         return text if better is None else better
 
     def _situation(self) -> str:

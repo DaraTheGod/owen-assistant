@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **402 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-17 · Tests: **405 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -38,21 +38,25 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
-   - Spotify from screen control: opened but did not get to playing (laptop was short of virtual memory then). Retest.
-   - Not run live yet: zoom, "stuck on screen, then the agent looks up how", adding to a finished task by voice.
+   - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
    - Goals to run next: a poster with Photopea (Photoshop is not installed; a first try ran out of rounds); Settings; Word editing.
-     `Documents/Owen test` is only test material. Close every window after a test: the laptop has little free memory.
+     Close every window after each live test: the laptop has little free memory.
+   - Tabs opened in the user's own Chrome window are not closed after a task (only whole windows are).
    - MCP servers as extra tools: small stdio client (no new package), read-only tools free, the rest asks first. Ask the user which.
    - Music/video understanding and live screen text: ask the user first (cost, privacy).
-   - Hearing: "find some news" was heard right by local Whisper and changed to "find something new" by the cloud ears (user's log
-     13:28). Idea: when the two differ in a word that matters, give both to the brain. The user said: only a report, don't change yet.
 1. User tries real tasks in the installed build; fix from `data/owen.log` (lines starting `operator:`).
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5, 60fbbea and the agent commit.
+- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5, 60fbbea, d99a695 and the follow-up commit (both hearings, closing, updating files).
 
 ## Known issues / notes
+- Hearing: "find some news" was changed to "find something new" by the cloud ears, because it fitted the screen. When the laptop's and the
+  cloud's version differ in a word that matters, the brain now gets both (`Agent.also_heard`). Live: gives the news.
+- After a task Owen closes the windows it opened, except what the user asked to see or hear (`finish.keep`). Live: Calculator closed,
+  Spotify kept playing.
+- Said bit by bit, live: budget made (5 s), "also add internet, 20" (13 s), "no wait, rent is 220" (8 s): same file updated and checked.
+  Owen may update files it made itself while it is running; other files need a yes. It reads .xlsx and .pptx too.
 - The agent (`do_task`: `planner.py` + `_worker.py`, replaces `plan_task`): reads the facts first (open windows, installed apps, folders),
   writes a plan with one checkable end result, uses all tools, adapts, looks up how when stuck, has its result checked by a second model
   call (with a picture if the screen was used), closes windows it opened itself, ends on a "no", and keeps the task for 30 minutes so an

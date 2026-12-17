@@ -48,8 +48,9 @@ HOW YOU WORK
 7. Content you write comes from what you really found, never from memory: call research with notes=true, or read the source, and
    use only facts that are in there. Missing a fact? Look it up or leave it out. Complete and well laid out, no placeholders.
 8. The owner says things bit by bit, like people do. Fill small gaps with good sense and say what you assumed. Ask (ask_user) only when a wrong guess would matter or only they can do it (a login, a private choice). One short question.
-9. Clean up after yourself: in finish, list under `close` every window you opened and no longer need: the laptop has little
-   memory. Leave open only what the owner asked to see or use: the document they wanted opened, the page, what is playing.
+9. Clean up after yourself: the laptop has little memory, so finish closes every window this task opened, except the ones
+   you list under `keep`. Keep only what the owner asked to see, hear or use: the document they wanted opened, the page, the music.
+   If they only wanted to know something or have a file made, keep nothing. Save work in an app before you finish.
 10. When the end result is really there, call finish. If a part can't be done, finish with the rest and say plainly what is missing.
 
 RULES THAT NEVER BEND
@@ -75,8 +76,9 @@ FINISH = _schema("finish", "The task is over. Your work is then checked.", {
     "answer": {**_S, "description": "What you tell the owner, spoken: 1 to 4 short sentences. The result itself first (the "
                "answer, the file and where it is, what is open now), then anything that is missing"},
     "complete": {"type": "boolean", "description": "false when a part could not be done"},
-    "close": {"type": "array", "items": _S, "description": "Titles (or a clear part) of windows opened during this task that are "
-              "no longer needed. Only windows this task opened can be closed"}}, ["answer", "complete"])
+    "keep": {"type": "array", "items": _S, "description": "Titles (or a clear part) of windows this task opened that the owner "
+             "asked to see, hear or use. The others are closed. Empty when they only wanted an answer or a file"}},
+    ["answer", "complete", "keep"])
 
 CHECK = """You check the work of an assistant on a Windows laptop. Be strict but fair.
 You get the task, the promised end result and what its tools really returned{picture}. Decide from that evidence only.
@@ -161,7 +163,8 @@ class Worker:
         self.checks = 0
         self.screen = False                       # the screen was used: the check gets a picture of it
         self.question = ""
-        self.before: set[int] | None = None        # windows that were open before: never closed by us
+        self.mine: set[int] = set()               # windows that came up while this task was opening something
+        self.opening: tuple[float, set[int]] | None = None     # when, and what was open just before
 
     async def _progress(self, text: str) -> None:
         print(f"  · {text}", flush=True)
@@ -171,7 +174,6 @@ class Worker:
         """Work until there is a result or a question. With `answer`, go on where the question was asked."""
         if not self.messages:
             known = await asyncio.to_thread(self.know, self.goal)
-            self.before = {h for h, _ in _windows()}
             self.messages = [{"role": "system", "content": PROMPT.format(goal=self.goal, facts=known)},
                              {"role": "user", "content": (f"{self.about}\n\n" if self.about else "") + "Start."}]
         elif answer:
@@ -245,20 +247,24 @@ class Worker:
         if name == "finish":
             end = await self._finish(str(args.get("answer") or "Done."), args.get("complete") is not False)
             if end.startswith("END "):
-                await asyncio.to_thread(self._close, [str(t) for t in args.get("close") or []])
+                await asyncio.to_thread(self._tidy, [str(t) for t in args.get("keep") or []])
             return end
         key = f"{name} {json.dumps(args, sort_keys=True)}"
         self.calls[key] = self.calls.get(key, 0) + 1
         if self.calls[key] > 3:
             return "Error: you have made exactly this call three times already. Do it another way, or leave the step."
         self.screen = self.screen or name in ("computer_task", "search_in_app", "click_on_screen")
+        opens = name.startswith(("open_", "computer_", "browser_open", "play_", "search_in"))
+        await asyncio.to_thread(self._notice)
+        if opens:
+            self.opening = (time.monotonic(), {h for h, _ in _windows()})
         t = time.monotonic()
         got = await self.hands.run_tool(name, args)
         log.info("task: %s (%.1fs) -> %s", name, time.monotonic() - t, " ".join(got.split())[:160])
         shown = {k: (v if len(str(v)) < 4000 else f"{str(v)[:4000]}... ({len(str(v))} characters)") for k, v in args.items()}
         self.evidence.append(f"{name}({json.dumps(shown, ensure_ascii=False)}) -> {got[:5000 if name in ('research', 'look_up', 'read_file') else 900]}")
-        if name.startswith(("open_", "computer_", "browser_open")):
-            mine = [t for _, t in await asyncio.to_thread(self._mine)]
+        if opens:
+            mine = [t for _, t in await asyncio.to_thread(self._notice)]
             got += f"\n(Windows this task opened: {'; '.join(mine)})" if mine else ""
         if self.calls[key] > 1:
             got += "\n(You made this same call before. If it didn't help then, do something else.)"
@@ -285,17 +291,23 @@ class Worker:
         return "Plan noted. Go on."
 
     # ------------------------------------------------------------ cleaning up
-    def _mine(self) -> list[tuple[int, str]]:
-        return [(h, t) for h, t in _windows() if self.before is not None and h not in self.before]
+    def _notice(self) -> list[tuple[int, str]]:
+        """Windows this task opened. A program may need a few seconds, so this looks again before every step."""
+        now = _windows()
+        if self.opening and time.monotonic() - self.opening[0] < 60:
+            self.mine |= {h for h, _ in now} - self.opening[1]
+        return [(h, t) for h, t in now if h in self.mine]
 
-    def _close(self, titles: list[str]) -> None:
-        """Ask the window to close, as the X button does: unsaved work still gets its own question from the app."""
+    def _tidy(self, keep: list[str]) -> None:
+        """Ask the others to close, as the X button does: unsaved work still gets its own question from the app."""
         import ctypes
         from ctypes import wintypes
-        for h, title in self._mine():
-            if any(len(t) > 2 and t.lower() in title.lower() for t in titles):
-                log.info("task: closed %r", title[:60])
-                ctypes.windll.user32.PostMessageW(wintypes.HWND(h), 0x10, 0, 0)
+        for h, title in self._notice():
+            if any(len(k) > 2 and (k.lower() in title.lower() or title.lower() in k.lower()) for k in keep):
+                continue
+            log.info("task: closed %r", title[:60])
+            ctypes.windll.user32.PostMessageW(wintypes.HWND(h), 0x10, 0, 0)
+            self.mine.discard(h)
 
     # ------------------------------------------------------------ checking the work
     async def _finish(self, answer: str, complete: bool) -> str:

@@ -46,3 +46,10 @@ def actions(monkeypatch):
     seen: list[tuple] = []
     monkeypatch.setattr("owen.llm.agent.log_action", lambda *a, **k: seen.append(a))
     return seen
+
+
+@pytest.fixture(autouse=True)
+def no_real_players(monkeypatch):
+    """Tests never touch what the user is listening to."""
+    from owen.skills import _player
+    monkeypatch.setattr(_player, "_run", lambda job, default: default)

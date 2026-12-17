@@ -14,7 +14,7 @@ import psutil
 
 from owen.core.safety import Safety
 from owen.core.tasks import human_duration
-from owen.skills import _ads, _input
+from owen.skills import _ads, _input, _player
 from owen.skills.base import Tool, tool
 
 log = logging.getLogger(__name__)
@@ -291,7 +291,8 @@ def media(action: str) -> str:
         hwnd = _ads.video_window()
         if hwnd and _ads.showing(hwnd):
             return _ads.skip_now()
-    _input.tap(key)
+    if not _player.control({"play_pause": "pause" if a == "pause" else "play"}.get(key, key)):
+        _input.tap(key)                           # no player that Windows knows: the media key may still work
     return {"next": "Next track.", "previous": "Previous track.", "stop": "Stopped."}.get(key, "Done.")
 
 

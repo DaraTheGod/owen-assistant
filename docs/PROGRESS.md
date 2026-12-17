@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **405 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-17 · Tests: **411 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -48,9 +48,15 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5, 60fbbea, d99a695 and the follow-up commit (both hearings, closing, updating files).
+- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5, 60fbbea, d99a695, 186cd60 and the music commit.
 
 ## Known issues / notes
+- Music and videos: `voice/over_media.py` looks for the name every 0.7 s while a player is on (local Whisper with "Owen" as hint),
+  `skills/_player.py` asks Windows who is playing (winrt, 1 MB), pauses exactly that and resumes it afterwards, unless the user decided
+  about the sound. `voice.pause_media: false` turns it off. Measured with 4 simulated accents over a talking video: name heard 19/20
+  (video quieter than the voice), 16/20 (about as loud), 14/20 (louder, but then the command itself is mostly misheard); it takes about 1 s; 1-2 false pauses per minute on a trick text ("owing money"). Real YouTube player: pause and resume
+  work. Games and apps without media controls are not paused. Not tested: the user's voice in the room. Ctrl+Alt+O pauses at once.
+  Better still, later: subtract the laptop's own sound from the mic (needs loopback recording; the echo canceller is there).
 - Hearing: "find some news" was changed to "find something new" by the cloud ears, because it fitted the screen. When the laptop's and the
   cloud's version differ in a word that matters, the brain now gets both (`Agent.also_heard`). Live: gives the news.
 - After a task Owen closes the windows it opened, except what the user asked to see or hear (`finish.keep`). Live: Calculator closed,

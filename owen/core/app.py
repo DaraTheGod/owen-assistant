@@ -19,7 +19,8 @@ from owen.llm.agent import Agent, front_window
 from owen.llm.client import LLMClient, text_of
 from owen.llm.router import Router
 from owen.memory.store import MemoryStore
-from owen.skills import modes
+from owen.skills import _player, modes
+from owen.skills._player import Hush
 from owen.skills.base import ToolRegistry
 
 log = logging.getLogger("owen.app")
@@ -92,6 +93,12 @@ def starts_media(tools_run: list[tuple[str, dict]]) -> bool:
         if name in ("open_website", "open_app") and any(w in target for w in ("youtube", "spotify", "music")):
             return True
     return False
+
+
+def decides_sound(tools: list[tuple[str, dict]]) -> bool:
+    """Did the user just decide what should (not) play? Then the old sound must not come back by itself."""
+    return any(n in ("play_on_youtube", "play_on_spotify", "focus_mode") or (n == "media" and a.get("action") in ("pause", "stop"))
+               for n, a in tools)
 
 
 SILENT_TOOLS = frozenset({
@@ -182,6 +189,7 @@ class Owen:
         self._barge = None                   # echo canceller; keeps what it learned about the room
         self.interrupted = False             # the user talked over the last thing Owen said
         self._work: asyncio.Task | None = None   # the request being worked on
+        self.hush = Hush(cfg.get("voice", {}).get("pause_media", True))     # quiet while the user talks to him
         self.voice_mode = False
         self.agent = Agent(self.llm, self.tools, self.memory, cfg, confirm=self.confirm, notify=self.notify)
         self.stopping = threading.Event()
@@ -607,6 +615,30 @@ class Owen:
         log.info("mic peak level %.3f (speech starts at %.3f)%s", peak, need,
                  " - mic too quiet or wrong input_device?" if peak < need else "")
 
+    def _wake_over_media(self) -> str | None:
+        """Something is playing: look for the name in it, pause it, and return the command ('' = only the name).
+        None when the sound ended or we should look elsewhere."""
+        from owen.voice.over_media import after_name, wait_for_name
+        audio = wait_for_name(
+            self.mic, self.stt, found=self.hush.quiet, still_on=lambda: bool(_player.playing()), on_level=self._track_level,
+            min_rms=self.vcfg.get("min_speech_rms", 0.01),
+            cancel=lambda: self.ptt.is_set() or self.stopping.is_set() or self.mic_muted.is_set())
+        if audio is None:
+            return None
+        text = self.stt.transcribe(audio)
+        if after_name(text) and self.loop:
+            try:
+                better = asyncio.run_coroutine_threadsafe(self._understand(audio, text), self.loop).result(timeout=6)
+                text = better if after_name(better) is not None else text
+            except Exception as e:  # noqa: BLE001
+                log.info("using the laptop's text: %s", type(e).__name__)
+        log.info("heard over the sound: %r", text)
+        said = after_name(text)
+        if said is None and not self._drop_echo(self.stt.quick(audio[-int(1.6 * 16000):])):
+            self.hush.back()                     # nobody went on talking: it was the video after all
+            return None
+        return said or ""
+
     def _spoken_wake(self) -> str | None:
         """Blocking fallback when there is no wake model: Whisper listens for 'Owen ...'.
         Returns the words after the wake phrase ('' = just woken), or None when stopping."""
@@ -618,6 +650,11 @@ class Owen:
                 return ""
             if self.mic_muted.is_set():
                 self.mic.read(timeout=0.2)
+                continue
+            if self.hush.enabled and _player.playing():
+                command = self._wake_over_media()
+                if command is not None:
+                    return command
                 continue
             audio = record_utterance(
                 self.mic, silence_s=0.8, max_s=8, start_timeout_s=5, min_rms=v.get("min_speech_rms", 0.01),
@@ -737,11 +774,15 @@ class Owen:
                 continue
             finally:
                 done.set()
+            if decides_sound(self.agent.tools_run):
+                self.hush.forget()
             silent = set(v.get("silent_tools") or SILENT_TOOLS)
+            again = False
             if v.get("silent_actions", True) and quiet_ack(text, reply, self.agent.tools_run, silent):
                 print(f"owen> {reply}  (chime only)")
                 log.info("owen (quiet): %s", reply)
                 await asyncio.to_thread(beep, "done", v.get("output_device"))
+                again = await asyncio.to_thread(self.hush.back)      # a quick command: the music goes right on
                 self.bus.set(State.IDLE)
             else:
                 await self.say(reply)
@@ -750,7 +791,7 @@ class Owen:
             timeout = v.get("follow_up_seconds", 8)
             if timeout <= 0:
                 break
-            media_on = starts_media(self.agent.tools_run) and not self.interrupted
+            media_on = (again or starts_media(self.agent.tools_run)) and not self.interrupted
             deadline = time.monotonic() + timeout
 
     async def run_voice(self) -> None:
@@ -789,6 +830,7 @@ class Owen:
                 elif not await asyncio.to_thread(self._wait_for_wake):
                     break
                 try:
+                    await asyncio.to_thread(self.hush.quiet)      # the hotkey or a wake word got us here
                     await self.conversation(first)
                     self.last_talk_end = time.monotonic()
                 except Exception:  # noqa: BLE001
@@ -796,6 +838,7 @@ class Owen:
                     self.bus.set(State.ERROR)
                     await asyncio.to_thread(beep, "error", self.vcfg.get("output_device"))
                     await asyncio.sleep(1.5)
+                await asyncio.to_thread(self.hush.back)
                 self.bus.set(State.IDLE)
                 if self.wake:
                     self.wake.reset()

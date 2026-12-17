@@ -179,13 +179,15 @@ class STT:
         segs, _ = self.model.transcribe(np.zeros(RATE, dtype=np.float32), language="en")
         list(segs)
 
-    def quick(self, audio: np.ndarray) -> str:
-        """A fast, strict read of a short clip: no hints it could repeat, and nothing it isn't sure about."""
+    def quick(self, audio: np.ndarray, hint: str = "") -> str:
+        """A fast, strict read of a short clip: nothing it isn't sure about, and no hints it could repeat unless `hint`
+        names a word to listen for."""
         peak = float(np.max(np.abs(audio))) if audio.size else 0.0
         if peak < 1e-3 or len(audio) < RATE // 4:
             return ""
         segs, _ = self.model.transcribe(audio * min(30.0, 0.5 / peak), language="en", beam_size=1, vad_filter=True,
-                                        condition_on_previous_text=False, without_timestamps=True)
+                                        condition_on_previous_text=False, without_timestamps=True,
+                                        hotwords=hint or None)
         text = " ".join(s.text.strip() for s in segs if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
         return "" if is_hallucination(text) else text
 

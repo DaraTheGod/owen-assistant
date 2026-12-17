@@ -20,3 +20,7 @@ playwright==1.66.0
 # tests
 pytest==9.2.0
 pytest-asyncio==1.5.0
+winrt-Windows.Media.Control  # which player is playing; pause exactly that one
+winrt-Windows.Media
+winrt-Windows.Foundation
+winrt-Windows.Foundation.Collections

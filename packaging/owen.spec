@@ -9,6 +9,7 @@ hidden = (
     collect_submodules("owen")          # skills are auto-discovered with pkgutil
     + collect_submodules("pycaw")
     + collect_submodules("comtypes")
+    + collect_submodules("winrt")
     + ["pyttsx3.drivers", "pyttsx3.drivers.sapi5"]
 )
 datas = (

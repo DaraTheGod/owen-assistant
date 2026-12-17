@@ -105,8 +105,21 @@ def _old(path: Path) -> list[str]:
         return []
 
 
-async def hello(llm: Any, memory: Any, about: str, path: Path, title: str = "", limit: float = 5.0) -> str:
-    """The first words after starting: new every time, fitting the moment. Falls back on the list above."""
+def next_hello(path: Path) -> str:
+    """The greeting that was prepared last time, or ""."""
+    try:
+        return str(json.loads(path.read_text(encoding="utf-8")).get("text") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def save_next_hello(path: Path, text: str) -> None:
+    path.write_text(json.dumps({"text": text}), encoding="utf-8")
+
+
+async def hello(llm: Any, memory: Any, about: str, path: Path, title: str = "", limit: float = 5.0, later: bool = False) -> str:
+    """The first words after starting: new every time, fitting the moment. Falls back on the list above.
+    `later` = for the next start, whenever that is."""
     from owen.llm.agent import speakable
     from owen.llm.client import text_of
     now, old = dt.datetime.now(), _old(path)
@@ -117,7 +130,7 @@ async def hello(llm: Any, memory: Any, about: str, path: Path, title: str = "", 
     except Exception:  # noqa: BLE001
         gone, talk = None, ""
     who = f", {title}" if title else ""
-    angle = random.choice(ANGLES)                  # the hour only when it is the subject, else every hello is about it
+    angle = random.choice([a for a in ANGLES if not later or not re.search("time|hour|last talk", a)])     # the hour only when it is the subject, else every hello is about it
     when = f"Now: {now:%A %H:%M} ({part_of_day(now)}). " if "time of day" in angle or "the hour" in angle else ""
     text = ""
     try:
@@ -128,7 +141,7 @@ async def hello(llm: Any, memory: Any, about: str, path: Path, title: str = "", 
                 "yourself, don't say your name, don't say how late or early it is unless the time is given below, don't list what you can do, no 'How can I help'. Don't claim anything you don't "
                 "know (weather, plans, how their day was). Don't recite their profile. Reply with the greeting only.")},
             {"role": "user", "content": (
-                f"{when}{_ago(gone)}.\nAbout them: {about[:1200] or 'nothing yet'}\n"
+                f"{when}{'This is for the next time the laptop starts, you do not know when' if later else _ago(gone)}.\nAbout them: {about[:1200] or 'nothing yet'}\n"
                 f"Last talk:\n{talk or '(none)'}\n\nThis time: {angle}.\n"
                 "Greetings you used before, say something different:\n" + "\n".join(f"- {g}" for g in old))}],
             essential=False), limit)
@@ -136,6 +149,8 @@ async def hello(llm: Any, memory: Any, about: str, path: Path, title: str = "", 
     except Exception as e:  # noqa: BLE001 - offline, slow or over budget
         log.info("greeting from the list: %s", type(e).__name__)
     if not text or len(text.split()) > 34 or text in old or re.search(r"\bowen\b", text, re.I):
+        if later:
+            return ""
         text = pick("back" if gone is not None and gone < 900 else part_of_day(now), who=who)
     try:
         path.write_text(json.dumps([*old, text][-12:]), encoding="utf-8")

@@ -5,6 +5,7 @@ import logging
 import queue
 import threading
 import time
+from collections import deque
 from typing import Callable
 
 import numpy as np
@@ -81,6 +82,7 @@ class Mic:
         self.q: queue.Queue[np.ndarray] = queue.Queue(maxsize=200)
         self.on_frame: Callable[[np.ndarray, float], None] | None = None   # (frame, time heard) while muted
         self.muted = threading.Event()
+        self._room: deque[float] = deque(maxlen=50)     # how loud the last 4 seconds were
         device = choose_input(device)
         self._stream = sd.InputStream(samplerate=RATE, channels=1, dtype="int16",
                                       blocksize=FRAME, device=device, callback=self._cb)
@@ -120,9 +122,21 @@ class Mic:
 
     def read(self, timeout: float = 0.5) -> np.ndarray | None:
         try:
-            return self.q.get(timeout=timeout)
+            f = self.q.get(timeout=timeout)
         except queue.Empty:
             return None
+        self._room.append(rms(f))
+        return f
+
+    def threshold(self, most: float) -> float:
+        """How loud speech has to be right now: `most`, and less in a quiet room, so a soft voice is heard too."""
+        return quiet_limit(list(self._room), most)
+
+
+def quiet_limit(levels: list[float], most: float) -> float:
+    if len(levels) < 12:
+        return most
+    return float(min(most, max(0.35 * most, 4 * float(np.median(levels)))))
 
 
 def play(samples: np.ndarray, rate: int, device: int | str | None = None,

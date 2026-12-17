@@ -45,6 +45,14 @@ class EchoCanceller:
         return err, echo
 
 
+def resample(x: np.ndarray, rate: int, to: int = RATE) -> np.ndarray:
+    """Another sample rate, by cutting the spectrum. (scipy can do this too, but importing it took up to 26 s at the start.)"""
+    if rate == to or not len(x):
+        return np.asarray(x, dtype=np.float32)
+    n = round(len(x) * to / rate)
+    return (np.fft.irfft(np.fft.rfft(x)[:n // 2 + 1], n) * (n / len(x))).astype(np.float32)
+
+
 class Reference:
     """What is being played, on the clock, so it can be lined up with microphone frames."""
 
@@ -55,10 +63,9 @@ class Reference:
         self.active = False
 
     def begin(self, samples: np.ndarray, rate: int, start: float) -> None:
-        from scipy.signal import resample_poly
-        s = samples if rate == RATE else resample_poly(samples, RATE // 8000, rate // 8000)
+        s = resample(samples, rate)
         with self._lock:
-            self.samples, self.start, self.active = np.asarray(s, dtype=np.float32), start, True
+            self.samples, self.start, self.active = s, start, True
 
     def end(self) -> None:
         self.active = False

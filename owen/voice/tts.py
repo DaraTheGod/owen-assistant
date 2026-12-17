@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import threading
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -33,14 +35,15 @@ def trim_end(samples: np.ndarray, rate: int, keep: float = 0.12) -> np.ndarray:
 
 class TTS:
     def __init__(self, voice: str = "en-GB-RyanNeural", rate: str = "+0%", device: int | str | None = None,
-                 on_level: Callable[[float], None] | None = None) -> None:
+                 on_level: Callable[[float], None] | None = None, store: Path | None = None) -> None:
+        self.store = store                         # fixed phrases and the next greeting, so they need no internet
         self.voice, self.rate, self.device, self.on_level = voice, rate, device, on_level
         self.stop_event = threading.Event()
         self.on_start: Callable[[np.ndarray, int, float], None] | None = None   # what is playing, and when
         self._kept: dict[str, bytes] = {}          # short phrases he says often ("On it.") start at once
 
     async def _edge_mp3(self, text: str) -> bytes:
-        if text in self._kept:
+        if self.has(text):
             return self._kept[text]
         import edge_tts
         com = edge_tts.Communicate(text, self.voice, rate=self.rate)
@@ -74,13 +77,39 @@ class TTS:
         """Fetch short phrases beforehand, so they come out the moment they are needed."""
         for p in phrases:
             try:
-                await asyncio.wait_for(self._edge_mp3(p), timeout=15)
+                await self.keep(p)
             except Exception as e:  # noqa: BLE001 - offline: he will beep instead
                 log.info("phrases not prepared: %s", type(e).__name__)
                 return
 
+    def _file(self, text: str) -> Path | None:
+        name = hashlib.sha1(f"{self.voice}|{self.rate}|{text}".encode()).hexdigest()[:20]
+        return self.store / f"{name}.mp3" if self.store else None
+
+    async def keep(self, text: str) -> None:
+        """Have the sound of this ready, also after a restart."""
+        f = self._file(text)
+        if self.has(text) and (f is None or f.exists()):
+            return
+        mp3 = await asyncio.wait_for(self._edge_mp3(text), timeout=15)
+        if f:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(mp3)
+
     def has(self, text: str) -> bool:
-        return text in self._kept
+        """Is its sound here already?"""
+        if text not in self._kept:
+            f = self._file(text)
+            if f is None or len(text) > 300 or not f.exists():
+                return False
+            self._kept[text] = f.read_bytes()
+        return True
+
+    def forget(self, text: str) -> None:
+        """A greeting is used once."""
+        self._kept.pop(text, None)
+        if f := self._file(text):
+            f.unlink(missing_ok=True)
 
     async def speak(self, text: str) -> None:
         """Speak and return when finished or stopped. The next sentence is prepared while one is playing."""

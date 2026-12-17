@@ -54,12 +54,19 @@ def differs(a: str, b: str) -> bool:
     return words(a) != words(b)
 
 
+def nothing_in_common(a: str, b: str) -> bool:
+    """Two hearings without one shared word: then neither is worth much (another language, someone else's talk, a video)."""
+    def words(t: str) -> set[str]:
+        return set(re.findall(r"[a-z0-9']+", t.lower())) - _SMALL
+    return bool(words(a)) and bool(words(b)) and not words(a) & words(b)
+
+
 def clean(text: str) -> str:
     t = " ".join((text or "").split()).strip().strip('"“”').strip()
     return "" if re.fullmatch(r"\W*none\W*", t, re.I) else t
 
 
-async def hear(llm: Any, audio: np.ndarray, situation: str, *, name: str = "Owen", timeout: float = 4.0) -> str | None:
+async def hear(llm: Any, audio: np.ndarray, situation: str, *, name: str = "Owen", timeout: float = 3.0) -> str | None:
     """What was said, '' for no speech, or None when the cloud can't help (use Whisper's text)."""
     if not (0.15 * RATE <= len(audio) <= 40 * RATE):
         return None

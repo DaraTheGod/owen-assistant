@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-18 · Tests: **445 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-18 · Tests: **479 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -57,6 +57,16 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 - Live (typed speech, real models): news + time + joke at once: answer after 12 s; two researches at once, no windows left; Spotify 12 s from
   closed, 5-9 s when open, right song 3 of 3. About $0.01 per research.
 - Not tested: by voice in the room; two screen jobs queued; a background confirm live.
+
+## A fast start and many ways to call him (2026-12-18)
+- **Start:** first word 1.9 s after launch (was 24 s warm, 75 s at the boot of 00:08). Cause: `scipy` was imported for the first spoken word, inside
+  Qt's slow import hook (12-26 s, deaf meanwhile); now numpy (`aec.resample`). Also: the greeting is prepared the time before (`data/next_hello.json`,
+  `data/voice/*.mp3`), Whisper loads in the background (`SoonSTT`, the cloud ear listens until then) and from disk without asking the internet.
+- **Calling:** near names ("Hey, Oban", "Omen"), the name at the end, "do you hear me", "wake up", "are you there"; a command without the name at any
+  time: likely ones (`may_be_for_me`) are judged by the small model (16 of 16 right on a list), everything else stays on the laptop.
+- **Soft voice:** the loudness limit goes down in a quiet room (`Mic.threshold`), never above `min_speech_rms`.
+- **Room talk:** when the two ears share no word, the model is asked whether it was for Owen at all (`_nonsense`).
+- Not tested: the time of a real boot; the user's voice.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

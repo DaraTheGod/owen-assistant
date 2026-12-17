@@ -42,12 +42,21 @@ _WAKE_RE = re.compile(
 _WAKE_LOOSE_RE = re.compile(
     r"^\W*(?:(?:hey|hi|ok|okay|oh)\W+)?"
     r"(?:omen|owens|o\W*win|i\W+win|i\W+will\W+win|i\W+went|or\W+when|oh\W+one|all\W+in|"
-    r"a\W*win|wen|when)(?:'?s)?\b\W*", re.I)
+    r"a\W*win|wen|when|(?:o|au)[wbvmhlr]?[aeiou]+n)(?:'?s)?\b\W*", re.I)      # ... "Oban", "Olen", "Auen"
+
+# "What time is it, Owen?"
+_WAKE_END_RE = re.compile(r"^(.*[\w'][,.?!]?)\s+(?:owen|owan|owin|owyn)\W*$", re.I)
+
+# Calling him without his name: "hello, do you hear me?", "wake up", "are you there?"
+_CALL_RE = re.compile(
+    r"^\W*(?:(?:hey|hi|hello|yo|ok|okay|bro|so|but|and|please)\W+)*(?:(?:are )?you (?:still )?(?:there|awake|listening)|"
+    r"(?:can|do|did) you (?:even )?hear me|wake up|(?:can you |please )?(?:listen|talk|speak) to me|i(?:'m| am) (?:talking|calling) (?:to )?you|"
+    r"(?:hey|hi|hello|ok|okay) (?:assistant|computer|buddy|my friend))\b\W*", re.I)
 
 # Greetings and filler people put before a command: "okay so now play ..." -> "play ..."
 _GREETING_RE = re.compile(
     r"^\W*(?:(?:hey|hi|hello|ok|okay|alright|all right|now|so|and|then|also|um+|uh+|erm|well|"
-    r"actually|oh|right)\b\W*)+", re.I)
+    r"actually|oh|right|but|yeah|yes|bro|yo)\b\W*)+", re.I)
 
 # Words a real follow-up command starts with. Anything else heard right after media starts
 # is most likely the video or ad talking, so it is ignored.
@@ -69,7 +78,13 @@ def split_wake(text: str) -> str | None:
     """'Hey Owen, open YouTube.' -> 'open YouTube.'; 'Owen.' -> ''; no wake phrase -> None."""
     m = _WAKE_RE.match(text or "")
     if m:
-        return text[m.end():].strip()
+        rest = text[m.end():].strip()
+        again = split_wake(rest) if rest else None               # "Owen. Owen, Owen! Do you hear me?"
+        return rest if again is None else again
+    if called := _called(text or ""):
+        return called[0]
+    if (m := _WAKE_END_RE.match(text or "")) and _first_word(strip_greeting(m[1])) in _COMMAND_START | _QUESTION_START:
+        return m[1].strip()
     m = _WAKE_LOOSE_RE.match(text or "")
     if not m:
         return None
@@ -77,8 +92,40 @@ def split_wake(text: str) -> str | None:
     # "When" / "all in" / "I win" alone or followed by a real command count; "when is the match" doesn't.
     if not rest:
         return rest
-    first = (re.findall(r"[\w']+", rest.lower()) or [""])[0]
-    return rest if first in _COMMAND_START else None
+    return rest if _first_word(rest) in _COMMAND_START else None
+
+
+def _first_word(text: str) -> str:
+    return (re.findall(r"[\w']+", text.lower()) or [""])[0]
+
+
+def _called(text: str) -> tuple[str] | None:
+    """Called without the name? Then (what else was said,)."""
+    rest, n = text, 0
+    while m := _CALL_RE.match(rest):
+        rest, n = rest[m.end():], n + 1
+    if not n:
+        return None
+    rest = strip_greeting(rest)
+    if not rest:
+        return ("",)
+    if (again := split_wake(rest)) is not None:
+        return (again,)
+    if _first_word(rest) in _COMMAND_START | _QUESTION_START:
+        return (rest,)
+    return ("",) if len(rest.split()) <= 3 else None             # "wake up bro"; not "wake up to a new kind of coffee"
+
+
+# Words that tell somebody to do something on a laptop. Such a sentence, said without the name, may be for Owen.
+_DO = frozenset("play pause stop open close search find show tell remind send write read check type scroll click make start "
+                "translate explain summarize turn set give look skip zoom".split())
+_ASK = re.compile(r"^(?:can|could|would|will) you\b|^(?:please|i want you to|i need you to|help me)\b", re.I)
+
+
+def may_be_for_me(text: str) -> bool:
+    """Worth asking a small model whether it was meant for Owen? Everything else stays on the laptop, unread by anyone."""
+    plain = strip_greeting(text)
+    return 2 <= len(plain.split()) <= 16 and (_first_word(plain) in _DO or _ASK.match(plain) is not None)
 
 
 def strip_greeting(text: str) -> str:
@@ -345,10 +392,29 @@ class Owen:
                 log.warning("background task failed to start: %s", e)
 
     async def _hello(self) -> str:
-        """A new greeting each time; the agent knows it, so "good, and you?" makes sense."""
-        text = await phrases.hello(self.llm, self.memory, self.profile.brief, DATA / "greetings.json", self.title)
+        """A new greeting each time; the agent knows it, so "good, and you?" makes sense. The one prepared last time
+        starts at once, also when the laptop has no internet yet."""
+        text = phrases.next_hello(DATA / "next_hello.json") if self.tts else ""
+        if not text or not self.tts.has(text):
+            text = await phrases.hello(self.llm, self.memory, self.profile.brief, DATA / "greetings.json", self.title)
         self.agent.opened_with = text
         return text
+
+    async def _get_ready(self, used: str = "") -> None:
+        """Quietly, after the start: the sounds he needs often, and the next greeting."""
+        await self.tts.keep_ready([*phrases.POOLS["called"], *phrases.POOLS["working"]])
+        if not self.cfg.get("assistant", {}).get("greet_on_start", True):
+            return
+        await asyncio.sleep(20)
+        try:
+            text = await phrases.hello(self.llm, self.memory, self.profile.brief, DATA / "greetings.json", self.title, later=True)
+            if text:
+                await self.tts.keep(text)
+                phrases.save_next_hello(DATA / "next_hello.json", text)
+            if used and used != text:
+                self.tts.forget(used)
+        except Exception as e:  # noqa: BLE001 - offline: the next start makes one itself
+            log.info("next greeting not prepared: %s", type(e).__name__)
 
     async def run_text(self) -> None:
         self.loop = asyncio.get_running_loop()
@@ -447,6 +513,11 @@ class Owen:
             return ""
         if state == State.LISTENING:
             self.bus.set(State.THINKING)
+            if not getattr(self.stt, "ready", True) and v.get("cloud_ears", True):     # just started: the other ear is enough
+                from owen.voice.ears import hear
+                text = await hear(self.llm, audio, self._situation())
+                if text is not None:
+                    return self._drop_echo(text)
         early = self._early
         if early and self._still_quiet(audio, early[0]):       # already worked out during the pause
             text, better = early[1], early[2]
@@ -477,6 +548,8 @@ class Owen:
         sentence needs only a short wait more; with `ahead`, the careful hearing starts during that wait."""
         from owen.voice.interrupt import is_stop
         from owen.voice.stt import looks_unfinished
+        if not getattr(self.stt, "ready", True):
+            return False
         try:
             text = self.stt.transcribe(audio)
             if self._is_simple(text) or is_stop(text) or (len(text.split()) <= 2 and is_yes(text)):
@@ -496,6 +569,8 @@ class Owen:
         """Nothing more was said after the first n samples."""
         from owen.voice.audio import FRAME, rms
         need = float(self.vcfg.get("min_speech_rms", 0.01))
+        if adapt := getattr(getattr(self, "mic", None), "threshold", None):
+            need = adapt(need)
         return all(rms(audio[i:i + FRAME]) < need for i in range(n, len(audio), FRAME))
 
     def _is_simple(self, text: str) -> bool:
@@ -629,16 +704,21 @@ class Owen:
 
     async def _load_voice(self) -> None:
         from owen.voice.audio import Mic
-        from owen.voice.stt import STT
+        from owen.voice.stt import STT, SoonSTT
         from owen.voice.tts import TTS
         v = self.vcfg
         self.tts = TTS(v.get("tts_voice", "en-GB-RyanNeural"), v.get("tts_rate", "+0%"),
-                       v.get("output_device"), on_level=self.bus.level)
-        await asyncio.to_thread(self.load_wake)
-        self.stt = await asyncio.to_thread(STT, v.get("stt_model", "small.en"), v.get("stt_device", "auto"),
-                                        int(v.get("stt_beam_size", 5)), v.get("stt_vocabulary"))
+                       v.get("output_device"), on_level=self.bus.level, store=DATA / "voice")
         self.mic = Mic(v.get("input_device"))
         self.mic.start()
+
+        def failed(e: Exception) -> None:
+            self.bus.set(State.ERROR)
+            self.bus.notify(f"My speech model failed to load: {e}")
+        # the biggest part of the start: he greets and listens meanwhile
+        self.stt = SoonSTT(lambda: STT(v.get("stt_model", "small.en"), v.get("stt_device", "auto"),
+                                       int(v.get("stt_beam_size", 5)), v.get("stt_vocabulary")), failed)
+        await asyncio.to_thread(self.load_wake)
 
     def _track_level(self, shown: float) -> None:
         self._peak = max(getattr(self, "_peak", 0.0), shown / 6)  # undo the overlay's x6 scaling
@@ -723,8 +803,8 @@ class Owen:
                     rest, why = plain, "clear command"   # "open YouTube" works even without the name
                 elif attentive and looks_like_command(plain):
                     rest, why = plain, "sounds like a command, we just talked"
-                elif attentive and v.get("smart_follow_up", True) and self._meant_for_me(plain):
-                    rest, why = plain, "follows from what we just did"
+                elif v.get("smart_follow_up", True) and (attentive or may_be_for_me(plain)) and self._meant_for_me(plain):
+                    rest, why = plain, "follows from what we just did" if attentive else "it was meant for me"
             if text:
                 log.info("idle heard: %r -> %s", text,
                          f"accepted ({why})" if rest is not None else "ignored (no 'Owen', not a command)")
@@ -737,22 +817,36 @@ class Owen:
         or is a video / other people talking. Runs on the listening thread; any problem means no."""
         if not self.loop or len(re.findall(r"\w+", text)) < 2:
             return False
-
-        async def ask() -> str:                   # on the main loop: the memory database lives there
-            turns = self.memory.recent_turns(limit=4)
-            talk = "\n".join(f"{t['role']}: {t['content']}" for t in turns)
-            return text_of(await self.llm.chat("control", [
-                {"role": "system", "content": (
-                    "A laptop voice assistant overheard a sentence, without its name being said. Decide if the user "
-                    "is telling the ASSISTANT to do or answer something, or if it is a video, a song or people "
-                    "talking to each other. Words may be mis-heard. Reply only YES or NO; if unsure, NO.")},
-                {"role": "user", "content": f"Last conversation:\n{talk}\n\nOverheard: {text}"}], essential=False))
-
         try:
-            answer = asyncio.run_coroutine_threadsafe(ask(), self.loop).result(timeout=6)
-            return answer.strip().upper().startswith("YES")
+            return asyncio.run_coroutine_threadsafe(self._judge(text), self.loop).result(timeout=6)
         except Exception as e:  # noqa: BLE001
             log.info("follow-up check skipped: %s", type(e).__name__)
+            return False
+
+    async def _judge(self, text: str, other: str = "") -> bool:
+        """Runs on the main loop: the memory database lives there."""
+        talk = "\n".join(f"{t['role']}: {t['content'][:300]}" for t in self.memory.recent_turns(limit=4, max_age_hours=1))
+        two = f"\nA second listener understood: {other}" if other else ""
+        return text_of(await self.llm.chat("control", [
+            {"role": "system", "content": (
+                "A laptop voice assistant overheard a sentence, without its name being said. Decide if the user "
+                "is telling the ASSISTANT to do or answer something a laptop assistant can do, or if it is a video, a song or people "
+                "talking to each other. Words may be mis-heard; a sentence that makes no sense is not for the assistant. "
+                "Reply only YES or NO; if unsure, NO.")},
+            {"role": "user", "content": f"Last conversation:\n{talk or '(none)'}\n\nOverheard: {text}{two}"}],
+            essential=False)).strip().upper().startswith("YES")
+
+    async def _nonsense(self, text: str) -> bool:
+        """The laptop and the cloud heard completely different things: most likely it wasn't said to him at all
+        (2026-12-18: talk in the room became "click a, open a, your mouse click", and he clicked)."""
+        other = getattr(getattr(self, "agent", None), "also_heard", "")
+        from owen.voice.ears import nothing_in_common
+        if not other or split_wake(text) is not None or split_wake(other) is not None or not nothing_in_common(text, other):
+            return False
+        try:
+            return not await asyncio.wait_for(self._judge(text, other), 3)
+        except Exception as e:  # noqa: BLE001
+            log.info("check skipped: %s", type(e).__name__)
             return False
 
     async def _answer_call(self, called: bool) -> None:
@@ -888,6 +982,11 @@ class Owen:
             if media_on and not looks_like_command(text, self.router):
                 log.info("follow-up ignored (sounds like the video, not you): %r", text)
                 continue
+            if await self._nonsense(text):
+                log.info("ignored (two ears heard different things): %r / %r", text, self.agent.also_heard)
+                self.agent.also_heard = ""
+                timeout = v.get("follow_up_seconds", 8)
+                continue
             log.info("heard: %s", text)
             rest = split_wake(text)
             if rest:
@@ -949,7 +1048,6 @@ class Owen:
         self._start_background()
         self.voice_mode = True
         self.bus.set(State.THINKING)
-        hello = asyncio.create_task(self._hello()) if self.cfg.get("assistant", {}).get("greet_on_start", True) else None
         try:
             await self._load_voice()
         except Exception as e:  # noqa: BLE001
@@ -958,11 +1056,13 @@ class Owen:
             self.bus.notify(f"Voice failed to start: {e}")
             return
         self.bus.set(State.IDLE)
-        if hello:
-            await self.say(await hello)
-            self.bus.set(State.IDLE)
-        ready = asyncio.create_task(self.tts.keep_ready(phrases.POOLS["called"]))  # noqa: F841 - keeps it alive
         self.start_hotkey()
+        hello = ""
+        if self.cfg.get("assistant", {}).get("greet_on_start", True):
+            hello = await self._hello()
+            await self.say(hello)
+            self.bus.set(State.IDLE)
+        ready = asyncio.create_task(self._get_ready(hello))  # noqa: F841 - keeps it alive
         if self.wake is None:
             self.bus.notify("No wake word model yet - say \"Owen, ...\" or press "
                             f"{self.vcfg.get('ptt_hotkey', 'ctrl+alt+o')} to talk.")

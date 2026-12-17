@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from typing import Callable
 
@@ -97,6 +98,8 @@ def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, s
     enough: float | None = None
     t0 = time.monotonic()
     preroll: list[np.ndarray] = []
+    adapt = getattr(mic, "threshold", None)
+    most = min_rms
     while True:
         if cancel and cancel():
             return None
@@ -113,6 +116,8 @@ def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, s
             on_level(min(1.0, level * 6))
         if not started:
             preroll = (preroll + [f])[-4:]  # keep ~320 ms before speech onset
+            if adapt:
+                min_rms = adapt(most)
             if level >= min_rms:
                 started, frames, voiced = True, list(preroll), frame_s
             elif now > start_timeout_s:
@@ -156,7 +161,13 @@ def build_prompt(extra: str | list[str] | None = None) -> str:
 class STT:
     def __init__(self, model: str = "small.en", device: str = "auto", beam_size: int = 5,
                  vocabulary: str | list[str] | None = None) -> None:
-        from faster_whisper import WhisperModel
+        from faster_whisper import WhisperModel as Model
+
+        def WhisperModel(name: str, **kw: object):  # noqa: ANN202, N802
+            try:                                  # asking the internet for news about it cost seconds at every start
+                return Model(name, local_files_only=True, **kw)
+            except Exception:  # noqa: BLE001 - not downloaded yet
+                return Model(name, **kw)
         self.beam_size = max(1, int(beam_size))
         self.prompt = build_prompt(vocabulary)
         extra = vocabulary if isinstance(vocabulary, list) else [w.strip() for w in (vocabulary or "").split(",")]
@@ -204,3 +215,35 @@ class STT:
             segs, _ = self.model.transcribe(audio, **kw)
         text = " ".join(s.text.strip() for s in segs).strip()
         return "" if is_hallucination(text) else text
+
+
+class SoonSTT:
+    """The speech model while it is still loading, so Owen can greet and listen before it is there."""
+
+    def __init__(self, load: Callable[[], STT], failed: Callable[[Exception], None] | None = None) -> None:
+        self._real: STT | None = None
+        self._done = threading.Event()
+
+        def work() -> None:
+            try:
+                self._real = load()
+            except Exception as e:  # noqa: BLE001
+                log.exception("the speech model didn't load")
+                if failed:
+                    failed(e)
+            finally:
+                self._done.set()
+        threading.Thread(target=work, name="owen-stt", daemon=True).start()
+
+    @property
+    def ready(self) -> bool:
+        return self._real is not None
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        self._done.wait()
+        if self._real is None:
+            raise RuntimeError("no speech model")
+        return self._real.transcribe(audio)
+
+    def quick(self, audio: np.ndarray, hint: str = "") -> str:
+        return self._real.quick(audio, hint) if self._real is not None else ""

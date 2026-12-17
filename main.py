@@ -55,9 +55,15 @@ def run_setup(cfg: dict) -> int:
 
 
 def run_gui(cfg: dict) -> int:
+    import builtins
+    plain_import = builtins.__import__
+    from owen.core.app import Owen                # before Qt, which makes every later import slower
+    import edge_tts  # noqa: F401
+    import miniaudio  # noqa: F401
+    import sounddevice  # noqa: F401
     from PySide6.QtWidgets import QApplication
+    builtins.__import__ = plain_import            # Qt's version reads source files for an option that isn't used here
 
-    from owen.core.app import Owen
     from owen.ui.overlay import Bridge, Overlay
     from owen.ui.tray import Tray
 

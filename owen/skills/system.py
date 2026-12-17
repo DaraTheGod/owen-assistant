@@ -14,7 +14,7 @@ import psutil
 
 from owen.core.safety import Safety
 from owen.core.tasks import human_duration
-from owen.skills import _input
+from owen.skills import _ads, _input
 from owen.skills.base import Tool, tool
 
 log = logging.getLogger(__name__)
@@ -238,6 +238,10 @@ def media(action: str) -> str:
     key = {"play": "play_pause", "pause": "play_pause", "resume": "play_pause",
            "play_pause": "play_pause", "next": "next", "skip": "next",
            "previous": "previous", "back": "previous", "stop": "stop"}.get(a, "play_pause")
+    if key == "next":                             # "skip" during an ad means the ad, not the song after it
+        hwnd = _ads.video_window()
+        if hwnd and _ads.showing(hwnd):
+            return _ads.skip_now()
     _input.tap(key)
     return {"next": "Next track.", "previous": "Previous track.", "stop": "Stopped."}.get(key, "Done.")
 

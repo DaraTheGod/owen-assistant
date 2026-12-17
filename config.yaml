@@ -65,6 +65,7 @@ voice:
   barge_in: true          # talk over Owen to stop him
   stt_model: auto         # auto = large-v3-turbo on an NVIDIA GPU (one-time ~1.6 GB download), else small.en
   stt_device: auto        # auto = try NVIDIA GPU, fall back to CPU
+  finished_silence_seconds: 0.8  # enough quiet when the sentence sounds finished (raise if Owen cuts you off)
   silence_seconds: 1.0    # stop recording after this much quiet; a complete short command ends sooner
   stt_beam_size: 5        # 1 = fastest, 5 = more accurate English
   stt_vocabulary: []      # extra names Owen should hear right, e.g. [Dara, Canva, Figma]

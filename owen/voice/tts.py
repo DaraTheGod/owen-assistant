@@ -31,8 +31,11 @@ class TTS:
         self.voice, self.rate, self.device, self.on_level = voice, rate, device, on_level
         self.stop_event = threading.Event()
         self.on_start: Callable[[np.ndarray, int, float], None] | None = None   # what is playing, and when
+        self._kept: dict[str, bytes] = {}          # short phrases he says often ("On it.") start at once
 
     async def _edge_mp3(self, text: str) -> bytes:
+        if text in self._kept:
+            return self._kept[text]
         import edge_tts
         com = edge_tts.Communicate(text, self.voice, rate=self.rate)
         buf = bytearray()
@@ -41,6 +44,8 @@ class TTS:
                 buf.extend(chunk["data"])
         if not buf:
             raise RuntimeError("edge-tts returned no audio")
+        if len(text) <= 40 and len(self._kept) < 60:
+            self._kept[text] = bytes(buf)
         return bytes(buf)
 
     @staticmethod

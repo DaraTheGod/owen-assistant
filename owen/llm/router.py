@@ -162,6 +162,7 @@ RULES: list[Rule] = [
     (_r(r"(pause|stop)( the)?( music| song| video| playback)?"),
      lambda m: Match("media", {"action": "pause" if m.group(1) == "pause" else "stop"})),
     (_r(r"(resume|continue|unpause|play)( the)?( music| song| video| playback)?"), lambda m: Match("media", {"action": "play"})),
+    (_r(r"(skip|close|get rid of)( the| this| that| these)? (ads?|adverts?|advertisements?|commercials?)"), lambda m: Match("skip_ad", {})),
     (_r(r"(next|skip)( this)?( song| track| video)?|play the next( song| track| video)?"), lambda m: Match("media", {"action": "next"})),
     (_r(r"(previous|last|go back a)( song| track| video)?|play the previous( song| track| video)?"),
      lambda m: Match("media", {"action": "previous"})),

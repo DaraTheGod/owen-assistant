@@ -53,3 +53,24 @@ def test_old_reply_limit_in_an_installed_config_is_raised():
     from owen.core.config import upgrade
     assert upgrade({"llm": {"max_tokens": 400}})["llm"]["max_tokens"] == 2000
     assert upgrade({"llm": {"max_tokens": 900}})["llm"]["max_tokens"] == 900
+
+
+async def test_a_finished_answer_is_spoken_without_another_round(tmp_path, actions):
+    from owen.llm.agent import Agent
+    from owen.memory.store import MemoryStore
+    from owen.skills.base import ToolRegistry, tool
+    from tests.conftest import FakeLLM, call, reply
+    got = []
+
+    def look(question=""):
+        got.append(question)
+        return "You're on YouTube." if question != "bad" else "Error: no screen"
+    reg = ToolRegistry()
+    reg.add(tool("look_at_screen", "Look.", {"question": {"type": "string"}})(look))
+    a = Agent(FakeLLM(call("look_at_screen", {"question": "what", "last_step": True})), reg,
+              MemoryStore(tmp_path / "a.db"), {})
+    assert await a.respond("what do you see") == "You're on YouTube." and got == ["what"] and len(a.llm.calls) == 1
+    assert "last_step" in str(a.llm.calls[0][2])
+    for args in ({"question": "x", "last_step": False}, {"question": "bad", "last_step": True}):
+        a.llm = FakeLLM(call("look_at_screen", args), reply("Then the rest."))
+        assert await a.respond("look, then go on") == "Then the rest."

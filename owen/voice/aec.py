@@ -106,7 +106,15 @@ class BargeIn:
         self._mic: list[tuple[float, np.ndarray]] = []
         self.clean: list[np.ndarray] = []
         self._hot = 0
+        self._soft = 0
+        self._maybe_until = 0.0
         self._seen = 0.0
+
+    @property
+    def maybe(self) -> bool:
+        """Something soft is left after removing Owen's voice: worth reading with Whisper. Stays true for a moment
+        after it, so that a short "okay stop" is read once it is complete."""
+        return self._seen < self._maybe_until
 
     def feed(self, frame: np.ndarray, t: float) -> bool:
         """frame: int16 or float mono 16 kHz whose first sample was heard at time t."""
@@ -142,6 +150,10 @@ class BargeIn:
         le, ly = float(np.sqrt(np.mean(e * e))), float(np.sqrt(np.mean(y * y)))
         loud = le > max(self.min_rms, 2.5 * self.leak * ly)
         self._hot = self._hot + 1 if loud else max(0, self._hot - 1)
+        soft = le > max(0.7 * self.min_rms, 1.3 * self.leak * ly)
+        self._soft = min(8, self._soft + 1) if soft else max(0, self._soft - 1)
+        if soft and self._soft >= 2:
+            self._maybe_until = self._seen + 0.8
         self.aec.learn = not loud or self._hot > 12            # don't learn the user's voice as echo
         if not loud and ly > 1e-3:
             self.leak = min(1.0, max(0.05, 0.95 * self.leak + 0.05 * le / ly))

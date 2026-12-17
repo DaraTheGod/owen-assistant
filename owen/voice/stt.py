@@ -80,18 +80,20 @@ def patience(spoken_s: float, silence_s: float) -> float:
 def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, start_timeout_s: float = 5.0,
                      min_rms: float = 0.015, on_level: Callable[[float], None] | None = None,
                      cancel: Callable[[], bool] | None = None, end_ratio: float = 0.6,
-                     complete: Callable[[np.ndarray], bool] | None = None,
+                     complete: Callable[[np.ndarray], bool | float] | None = None,
                      check_after_s: float = 0.5) -> np.ndarray | None:
     """Blocking. Waits up to start_timeout_s for speech, then records until the user has been quiet long enough
     (see patience) or max_s. Soft trailing words still count as sound (end threshold = min_rms * end_ratio), so
     the end of a sentence isn't clipped. `complete` is asked once per pause whether what was said so far is already
-    a whole command; then there is no need to wait longer. Returns float32 audio, or None if nobody spoke."""
+    a whole command: True = stop now, a number = that many seconds of quiet are enough, False = keep waiting.
+    Returns float32 audio, or None if nobody spoke."""
     frame_s = FRAME / RATE
     frames: list[np.ndarray] = []
     started = False
     quiet = 0.0
     voiced = 0.0
     asked = False
+    enough: float | None = None
     t0 = time.monotonic()
     preroll: list[np.ndarray] = []
     while True:
@@ -117,14 +119,16 @@ def record_utterance(mic: Mic, *, silence_s: float = 1.0, max_s: float = 20.0, s
         if level < min_rms * end_ratio:
             quiet += frame_s
         else:
-            quiet, asked = 0.0, False
+            quiet, asked, enough = 0.0, False, None
             if level >= min_rms:
                 voiced += frame_s
         if complete and not asked and quiet >= check_after_s and voiced >= 0.2:
             asked = True
-            if complete(np.concatenate(frames).astype(np.float32) / 32768.0):
+            answer = complete(np.concatenate(frames).astype(np.float32) / 32768.0)
+            if answer is True:
                 break
-        if quiet >= patience(voiced, silence_s) or len(frames) * frame_s >= max_s:
+            enough = float(answer) if answer else None
+        if quiet >= (enough or patience(voiced, silence_s)) or len(frames) * frame_s >= max_s:
             break
     if on_level:
         on_level(0.0)
@@ -174,6 +178,16 @@ class STT:
     def _warmup(self) -> None:
         segs, _ = self.model.transcribe(np.zeros(RATE, dtype=np.float32), language="en")
         list(segs)
+
+    def quick(self, audio: np.ndarray) -> str:
+        """A fast, strict read of a short clip: no hints it could repeat, and nothing it isn't sure about."""
+        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+        if peak < 1e-3 or len(audio) < RATE // 4:
+            return ""
+        segs, _ = self.model.transcribe(audio * min(30.0, 0.5 / peak), language="en", beam_size=1, vad_filter=True,
+                                        condition_on_previous_text=False, without_timestamps=True)
+        text = " ".join(s.text.strip() for s in segs if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
+        return "" if is_hallucination(text) else text
 
     def transcribe(self, audio: np.ndarray) -> str:
         kw = dict(language="en", beam_size=self.beam_size, vad_filter=True,

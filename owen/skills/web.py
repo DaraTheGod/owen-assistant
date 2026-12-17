@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-from owen.skills import _input, _win
+from owen.skills import _ads, _input, _win
 from owen.skills.base import Tool, tool
 
 log = logging.getLogger(__name__)
@@ -121,6 +121,7 @@ def play_on_youtube(query: str, new: bool = False) -> str:
         log.exception("youtube search failed")
         vid = None
     url = f"https://www.youtube.com/watch?v={vid}" if vid else results
+    _ads.watch()                                  # many videos start with an ad: skip it when it lets us
     done = f"Playing {query} on YouTube." if vid else f"Here are YouTube results for {query}."
     if not new:
         win = _win.find_window("YouTube")
@@ -220,6 +221,7 @@ def setup(context: dict) -> list[Tool]:
         tool("play_on_youtube", "Play the first YouTube video for a query, in the open YouTube tab "
              "(new=true for a new tab).",
              {"query": {"type": "string"}, "new": {"type": "boolean"}})(play_on_youtube),
+        tool("skip_ad", "Skip the ad on YouTube now, or as soon as it can be skipped.", {})(_ads.skip_now),
         tool("play_on_spotify", "Find a song, artist or playlist in Spotify and play it.",
              {"query": {"type": "string"}})(spotify_tool),
         tool("web_search", "Open a Google search in the browser for the user to look at.",

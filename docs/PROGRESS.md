@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **352 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-17 · Tests: **377 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -41,9 +41,17 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5 and the conversation commit.
+- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5 and the speed/stop/ads commit.
 
 ## Known issues / notes
+- Speed (measured live): "what do you see" ~10 s -> ~3.4 s, research 46 s -> ~12 s on a slow site. How: shorter pause before answering
+  (0.8 s), cloud hearing starts during the pause, Muse thinks `minimal`, a finished tool answer is spoken as it is (`last_step`),
+  one slow web page or model call can no longer hold everything up (whole-call time limits).
+- Stop / interrupting: `owen/voice/interrupt.py` listens for "stop" or "Owen" while he talks or works. Tested with simulated voices over
+  the real speakers (0.4-1.6 s, no false stops). Not yet tested: the user's own voice.
+- YouTube ads: `owen/skills/_ads.py` sees an ad from the player's own state (any language, no model, no mouse), waits and presses Skip.
+  Starts by itself after Owen plays a video; screen control waits for the ad before touching the player; "skip the ad", and "skip"/"next"
+  during an ad. One full skip on a real ad so far (YouTube rarely shows them to the test profile). Ads without a button play out.
 - 2026-12-17, from the user's real log: (1) the installed Owen was still the 09:05 build, so none of the later fixes were in use; (2) a question from Owen ("tell me which video...") was only a beep: replies over 10 words or with a question are now always spoken; (3) `llm.max_tokens: 400` cut answers off or left them empty, and empty was reported as "Done.": now 2000 (old configs are moved forward), an empty answer is retried once, then admitted.
 - Conversation: Owen does every part of a request, asks first when it is vague, offers one specific next step after reading/finding, and "something else" excludes what he already gave. Live-tested as typed conversations (`research`, `ask_document` real; laptop actions stubbed), not by voice.
 - Reading (2026-12-17): `_reader.py` takes the whole text of the page/document in front through UI Automation (not a screenshot); passwords and keys are hidden. The operator has `read_page` and goes on over next pages/links. `summarize_document` with no source used to read only Owen's own browser or 40 visible names. Live: 65,201-character article in 1 s, summary in 3 s; two articles read and compared in 11-24 s.

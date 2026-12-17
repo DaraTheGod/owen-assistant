@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from owen.core.safety import Safety, log_action
-from owen.skills import _input
+from owen.skills import _ads, _input
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +75,7 @@ class View:
     controls: list[Control] = field(default_factory=list)
     image: str = ""                               # base64 JPEG, "" when it couldn't be taken
     size: tuple[int, int] = (0, 0)
+    ad: bool = False                              # a video's ad is playing
 
     def to_screen(self, x: float, y: float) -> tuple[int, int]:
         return self.rect[0] + round(x * self.scale), self.rect[1] + round(y * self.scale)
@@ -82,6 +83,9 @@ class View:
     def describe(self) -> str:
         lines = [f"Window in front: {self.title or '(none)'} [{self.process}]. "
                  f"Picture size {self.size[0]}x{self.size[1]}. Controls:"]
+        if self.ad:
+            lines.insert(0, "AN AD IS PLAYING before the chosen video. It is being skipped for you as soon as that is possible. "
+                            "If the goal needs the video itself (its settings, its picture), call wait; if not, carry on.")
         for i, c in enumerate(self.controls, 1):
             x, y = c.centre
             bits = [f"{i}. {KINDS.get(c.kind, 'item')} {c.name[:90]!r}",
@@ -268,6 +272,10 @@ def observe() -> View:
         return View()
     _input.focus_window(hwnd)                     # what we photograph must be what we act on
     v = View(hwnd, _input.window_title(hwnd), _input.process_name(hwnd), _on_desktop(_window_rect(hwnd)))
+    if "youtube" in v.title.lower():
+        v.ad = _ads.showing(hwnd)
+        if v.ad:
+            _ads.watch(lambda: hwnd)
     menus: list[Control] = []
     for h in popups(hwnd):
         r = _on_desktop(_window_rect(h))
@@ -453,7 +461,7 @@ ACTIONS = [
     _fn("finish", "The whole goal is visibly complete in the latest picture, or it is impossible.",
         {"success": {"type": "boolean"}, "summary": {"type": "string", "description": "One short spoken sentence: "
          "what is on the screen now, or what blocked you. If the goal asks to find out, read, compare or summarize: "
-         "the answer itself in up to 8 spoken sentences, only from what you read, main point first"}}, ["success", "summary"]),
+         "the answer itself in 1 to 4 short spoken sentences, only from what you read, main point first"}}, ["success", "summary"]),
 ]
 
 PROMPT = """You operate a Windows laptop for its owner, with the mouse and keyboard, exactly as they would.
@@ -484,6 +492,9 @@ position and text in any language. Then call the next action. After it you get a
 - You may call several actions at once only when the later ones don't depend on seeing the result.
 - If an action changed nothing, don't repeat it: try another control, a shortcut, scrolling, or wait.
 - Close popups, ads and cookie banners that are in the way (reject optional cookies).
+- A video may start with an ad (an advertiser's name or link, "sponsored", a skip button or countdown on the player).
+  The video itself is then already chosen: playing it counts as done, and "next" would leave it. To change a setting of
+  the video, get past the ad first: click its skip button, or wait a few seconds until there is one.
 - Choose sensible defaults yourself. Use ask_user only if a wrong guess would matter.
 - Set effect honestly. Anything that sends, deletes, buys, posts, installs or changes an account is shown to the
   user for approval first; only do it when the goal asks for it.
@@ -522,6 +533,7 @@ class Operator:
         self.question = ""
         self.draft = ""                           # typed but not sent yet (never logged)
         self.reading = False                      # the last round read a page
+        self.ad_seen = False                      # already waited for the ad in front of the video
 
     # ------------------------------------------------------------ the loop
     async def run(self) -> str:
@@ -532,6 +544,10 @@ class Operator:
             if time.monotonic() - start > MAX_SECONDS:
                 break
             self.view = await asyncio.to_thread(self.look)
+            if self.view.ad and not self.ad_seen:     # ad first, before touching anything
+                self.ad_seen = True
+                await self._ad_over(9)
+                self.view = await asyncio.to_thread(self.look)
             state = self._fingerprint()
             stale = stale + 1 if state == before and not self.reading else 0     # reading changes nothing
             self.reading = False
@@ -840,8 +856,17 @@ class Operator:
         self._done(f"opened {next(iter(arg.values()))}")
         return f"ok: {out[:200]}"
 
+    async def _ad_over(self, seconds: float) -> None:
+        """Wait while the ad plays; _ads.watch presses its Skip button meanwhile."""
+        until = time.monotonic() + seconds
+        while time.monotonic() < until and await asyncio.to_thread(_ads.showing, self.view.hwnd):
+            await asyncio.sleep(0.5)
+
     async def _wait(self, a: dict) -> str:
-        await asyncio.sleep(max(0.2, min(10.0, float(a.get("seconds") or 1.5))))
+        if self.view.ad:                          # until the ad is over, however long the model guessed
+            await self._ad_over(40)
+        else:
+            await asyncio.sleep(max(0.2, min(10.0, float(a.get("seconds") or 1.5))))
         return "ok"
 
 
@@ -894,6 +919,8 @@ async def operate(context: dict, goal: str, **kw: Any) -> str:
         except AllModelsFailed as e:
             log.error("operator: no model: %s", e)
             out = "I can't reach a model that can see the screen right now."
+        if "youtube" in op.view.title.lower():   # a video it started may begin with an ad a moment later
+            _ads.watch(lambda: op.view.hwnd)
         context["operator_last"] = {"goal": goal, "did": op.did, "question": op.question, "at": time.monotonic()}
         log.info("operator finished after %d actions", len(op.did))
         return out

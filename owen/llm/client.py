@@ -27,7 +27,7 @@ ROUTE_OPTIONS: dict[str, dict] = {"control": {"max_tokens": 1200, "temperature":
 ROUTE_FALLBACK = {"ears": ["qwen/qwen3.8-omni-flash"]}          # the normal fallbacks can't hear
 # Thinking before answering costs seconds. These models are told how much of it we want.
 REASONING = {"xiaomi/mimo-v2.6-flash": {"enabled": False}, "qwen/qwen3.8-omni-flash": {"enabled": False},
-             "meta/muse-ember-1.1": {"effort": "low"}}
+             "meta/muse-ember-1.1": {"effort": "minimal"}}
 
 
 class BudgetExceeded(RuntimeError):
@@ -176,7 +176,9 @@ class LLMClient:
                     kwargs["extra_body"]["reasoning"] = REASONING[model]
             start = time.monotonic()
             try:
-                resp = await self._client(provider).chat.completions.create(**kwargs)
+                # the library's timeout restarts with every byte (keep-alives), so the whole call gets a limit too
+                limit = kwargs.get("timeout") or self.cfg.get("timeout_seconds", 30)
+                resp = await asyncio.wait_for(self._client(provider).chat.completions.create(**kwargs), limit)
                 if not resp.choices:
                     raise RuntimeError("empty response")
             except Exception as e:  # noqa: BLE001 - any provider error -> next model

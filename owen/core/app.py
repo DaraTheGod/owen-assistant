@@ -8,7 +8,7 @@ import re
 import threading
 import time
 
-from typing import Callable
+from typing import Any, Callable
 
 from owen.core.config import DATA, ROOT
 from owen.core.events import EventBus
@@ -96,10 +96,10 @@ def starts_media(tools_run: list[tuple[str, dict]]) -> bool:
 
 SILENT_TOOLS = frozenset({
     "open_app", "open_website", "media", "volume", "brightness", "scroll", "press_key", "window",
-    "play_on_spotify", "play_on_youtube", "dark_mode", "quick_setting", "browser_open",
+    "play_on_spotify", "play_on_youtube", "skip_ad", "dark_mode", "quick_setting", "browser_open",
 })
 # Fast-path tools whose commands have a fixed wording, so Whisper alone is reliable and instant.
-SURE_TOOLS = frozenset({"scroll", "volume", "media", "get_datetime", "battery", "list_timers", "cancel_timer",
+SURE_TOOLS = frozenset({"scroll", "volume", "media", "skip_ad", "get_datetime", "battery", "list_timers", "cancel_timer",
                         "briefing", "get_spending"})
 _QUESTION_START = {"what", "what's", "whats", "how", "how's", "is", "are", "does", "do", "which",
                    "who", "when", "where", "why", "can", "could", "tell"}
@@ -177,6 +177,8 @@ class Owen:
         self.events.subscribe("alert", self._on_alert)
         self.events.subscribe("open_settings", self._on_open_settings)
         self._speech = asyncio.Lock()
+        self._early: Any = None              # (samples, text, better text in the making) from the last pause
+        self._recording = False
         self._barge = None                   # echo canceller; keeps what it learned about the room
         self.interrupted = False             # the user talked over the last thing Owen said
         self._work: asyncio.Task | None = None   # the request being worked on
@@ -331,7 +333,7 @@ class Owen:
             self.bus.set(state)
             self.tts.stop_event.clear()
             self.interrupted = False
-            barge = self._watch_for_user(state)
+            barge = self._watch_for_user(state, text)
             self.mic.muted.set()             # don't take our own voice for a command
             try:
                 await self.tts.speak(text)
@@ -348,7 +350,7 @@ class Owen:
                     barge.ref.end()
                 self.bus.level(0.0)
 
-    def _watch_for_user(self, state: State):  # noqa: ANN202
+    def _watch_for_user(self, state: State, saying: str = ""):  # noqa: ANN202
         """While Owen talks, listen for the user talking over him (his own voice is subtracted)."""
         if state == State.CONFIRMING or not self.vcfg.get("barge_in", True) or self.mic_muted.is_set():
             return None                      # a confirm question is always read to the end
@@ -359,16 +361,26 @@ class Owen:
             barge = self._barge
             barge.reset()
             self.tts.on_start = barge.ref.begin
+            from owen.voice.interrupt import Listener
+
+            def cut(why: str) -> None:
+                if self.interrupted:
+                    return
+                self.interrupted = True
+                self.tts.stop_event.set()
+                barge.ref.cut()
+                log.info("stopped talking: %s", why)
+            words = Listener(barge, self.stt, saying, lambda heard: cut(f"you said {heard!r}"))
 
             def on_frame(frame, heard_at: float) -> None:  # noqa: ANN001 - on the audio thread
                 try:
-                    if not self.interrupted and barge.ref.active and barge.feed(frame, heard_at):
-                        self.interrupted = True
-                        self.tts.stop_event.set()
-                        barge.ref.cut()
-                        log.info("stopped talking: you interrupted me")
-                    elif self.interrupted:
+                    if self.interrupted:
                         barge.feed(frame, heard_at)
+                    elif barge.ref.active:
+                        if barge.feed(frame, heard_at):
+                            cut("you interrupted me")
+                        else:
+                            words.frame()        # too soft to be sure: read the words
                 except Exception:  # noqa: BLE001 - never break the microphone
                     self.mic.on_frame = None
                     log.exception("barge-in")
@@ -382,15 +394,24 @@ class Owen:
         """Record one utterance and transcribe it. Returns '' if nothing usable was said."""
         v = self.vcfg
         self.bus.set(state)
+        self._early = None
+        ahead = state == State.LISTENING
         audio = await asyncio.to_thread(
             self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 20),
-            start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.01), complete=self._whole_command)
+            start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.01), 
+            complete=lambda a: self._whole_command(a, ahead))
         self.bus.level(0.0)
         if audio is None:
             return ""
         if state == State.LISTENING:
             self.bus.set(State.THINKING)
-        text = await asyncio.to_thread(self.stt.transcribe, audio)
+        early = self._early
+        if early and self._still_quiet(audio, early[0]):       # already worked out during the pause
+            text, better = early[1], early[2]
+            if better is not None:
+                return self._drop_echo(await asyncio.wrap_future(better))
+        else:
+            text = await asyncio.to_thread(self.stt.transcribe, audio)
         # Don't rush: if the sentence stops on "and" / "the" / "um", the user is still thinking - keep listening.
         from owen.voice.stt import looks_unfinished
         for _ in range(int(v.get("max_continuations", 2))):
@@ -409,13 +430,31 @@ class Owen:
             return self._drop_echo(text)
         return self._drop_echo(await self._understand(audio, text))
 
-    def _whole_command(self, audio) -> bool:  # noqa: ANN001 - recording thread
-        """Is this already a complete simple command ("scroll down")? Then answer without waiting longer."""
+    def _whole_command(self, audio, ahead: bool = False) -> bool | float:  # noqa: ANN001 - recording thread
+        """Asked in a pause: is this already everything? True for a simple command ("scroll down"). A finished
+        sentence needs only a short wait more; with `ahead`, the careful hearing starts during that wait."""
+        from owen.voice.interrupt import is_stop
+        from owen.voice.stt import looks_unfinished
         try:
             text = self.stt.transcribe(audio)
-            return self._is_simple(text) or (len(text.split()) <= 2 and is_yes(text))
+            if self._is_simple(text) or is_stop(text) or (len(text.split()) <= 2 and is_yes(text)):
+                self._early = (len(audio), text, None)
+                return True
+            if not text or looks_unfinished(text):
+                return False
+            if not ahead or not self.loop:
+                return False                     # a confirm question: no hurry
+            self._early = (len(audio), text, asyncio.run_coroutine_threadsafe(self._understand(audio, text), self.loop))
+            self.loop.call_soon_threadsafe(self.agent.prefetch, text)
+            return float(self.vcfg.get("finished_silence_seconds", 0.8))
         except Exception:  # noqa: BLE001
             return False
+
+    def _still_quiet(self, audio, n: int) -> bool:  # noqa: ANN001
+        """Nothing more was said after the first n samples."""
+        from owen.voice.audio import FRAME, rms
+        need = float(self.vcfg.get("min_speech_rms", 0.01))
+        return all(rms(audio[i:i + FRAME]) < need for i in range(n, len(audio), FRAME))
 
     def _is_simple(self, text: str) -> bool:
         """Commands with a fixed form: if Whisper heard one of these, it heard right."""
@@ -424,7 +463,8 @@ class Owen:
 
     async def _understand(self, audio, text: str) -> str:  # noqa: ANN001
         """Whisper's text, improved by the model that hears the recording and knows the situation."""
-        if not text or self._is_simple(text) or not self.vcfg.get("cloud_ears", True):
+        from owen.voice.interrupt import is_stop
+        if not text or self._is_simple(text) or is_stop(text) or not self.vcfg.get("cloud_ears", True):
             return text
         from owen.voice.ears import hear
         better = await hear(self.llm, audio, self._situation(),
@@ -454,7 +494,35 @@ class Owen:
 
     def _record(self, **kw):  # noqa: ANN202 - returns ndarray | None
         from owen.voice.stt import record_utterance
-        return record_utterance(self.mic, on_level=self.bus.level, **kw)
+        self._recording = True
+        try:
+            return record_utterance(self.mic, on_level=self.bus.level, **kw)
+        finally:
+            self._recording = False
+
+    def _hear_stop(self, done: threading.Event) -> None:
+        """While Owen is working (not talking): "stop" ends the work. Runs on its own thread, laptop only."""
+        from owen.voice.interrupt import is_stop
+        from owen.voice.stt import record_utterance
+
+        def away() -> bool:
+            return done.is_set() or self._recording or self.mic.muted.is_set() or self.mic_muted.is_set()
+        while not done.is_set():
+            if away():
+                done.wait(0.05)
+                continue
+            try:
+                audio = record_utterance(self.mic, silence_s=0.3, max_s=3, start_timeout_s=1, cancel=away,
+                                         min_rms=float(self.vcfg.get("min_speech_rms", 0.01)), check_after_s=0.3,
+                                         complete=lambda a: is_stop(self.stt.quick(a)))
+                if audio is not None and not done.is_set() and is_stop(self.stt.quick(audio)):
+                    log.info("you said stop: ending what I'm doing")
+                    if self._work and not self._work.done():
+                        self.loop.call_soon_threadsafe(self._work.cancel)
+                    return
+            except Exception:  # noqa: BLE001
+                log.exception("listening for stop")
+                return
 
     def _wait_for_wake(self) -> bool:
         """Blocking: feed mic frames to the wake-word model until it fires or we stop."""
@@ -611,6 +679,7 @@ class Owen:
         """One wake: listen, answer, then keep listening for follow-ups without the wake word.
         `first` is a command already spoken together with the wake phrase."""
         from owen.voice.audio import beep
+        from owen.voice.interrupt import is_stop
         v = self.vcfg
         if not first:
             await asyncio.to_thread(beep, "wake", v.get("output_device"))
@@ -631,6 +700,15 @@ class Owen:
                         text = await self.listen(start_timeout=timeout)
                 else:
                     text = await self.listen(start_timeout=timeout)
+            if not text and self.interrupted:    # you cut him off but the words were lost: keep listening
+                self.interrupted = False
+                continue
+            if text and is_stop(text) and self.interrupted:
+                log.info("quiet now: %r", text)  # nothing to answer, just listen
+                self.interrupted = False
+                timeout = v.get("follow_up_seconds", 8)
+                continue
+            self.interrupted = False
             if not text:
                 log.info("no speech heard - going idle (say \"Owen, ...\" or press push-to-talk)")
                 break
@@ -643,14 +721,19 @@ class Owen:
                 text = rest
             self.agent.tools_run.clear()
             self._work = asyncio.create_task(self.handle(text))
+            done = threading.Event()
+            ear = asyncio.create_task(asyncio.to_thread(self._hear_stop, done)) if v.get("barge_in", True) else None
             try:
                 reply = await self._work
             except asyncio.CancelledError:
                 if not self._work.cancelled() or self.stopping.is_set():
                     raise
+                done.set()
                 log.info("stopped by the user")
                 timeout = v.get("start_timeout_seconds", 5)
                 continue
+            finally:
+                done.set()
             silent = set(v.get("silent_tools") or SILENT_TOOLS)
             if v.get("silent_actions", True) and quiet_ack(text, reply, self.agent.tools_run, silent):
                 print(f"owen> {reply}  (chime only)")
@@ -659,6 +742,8 @@ class Owen:
                 self.bus.set(State.IDLE)
             else:
                 await self.say(reply)
+            if ear:
+                await ear                        # it must not take the first words of the next command
             timeout = v.get("follow_up_seconds", 8)
             if timeout <= 0:
                 break

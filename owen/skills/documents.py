@@ -127,8 +127,9 @@ async def summarize(llm: Any, source: str, context_tools: Any = None) -> str:
     LAST.update(title=title, text=text[:MAX_CHARS])
     if llm is None:
         return f"{title}: {text[:300]}"
-    out = await _ask_llm(llm, "Summarize this for someone listening, in 3 to 8 short spoken sentences: "
-                              "the main point first, then key details. No markdown. " + UNTRUSTED,
+    out = await _ask_llm(llm, "Summarize this for someone listening, in 2 to 4 short spoken sentences: "
+                              "the main point first, then what matters most. End with a short question offering one "
+                              "specific part in more detail. No markdown. " + UNTRUSTED,
                          f"Title: {title}\n<document>\n{LAST['text']}\n</document>")
     return out or "I read it but couldn't summarize it."
 

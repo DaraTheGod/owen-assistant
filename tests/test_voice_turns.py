@@ -11,7 +11,7 @@ from owen.core.config import upgrade
 from owen.core.state import State
 from owen.llm.client import LLMClient
 from owen.llm.router import Router
-from owen.voice import ears, tts
+from owen.voice import ears, interrupt, tts
 from owen.voice.aec import RATE, BargeIn
 from owen.voice.audio import FRAME
 from tests.conftest import FakeLLM, reply
@@ -180,3 +180,106 @@ async def test_hotkey_stops_the_work(memory):
     with pytest.raises(asyncio.CancelledError):
         await o._work
     assert Stop.called
+
+
+# ---------------------------------------------------------------- stopping Owen
+@pytest.mark.parametrize("text, yes", [
+    ("Stop.", True), ("Stop stop stop stop stop.", True), ("Okay Owen, that's enough.", True), ("Be quiet please", True),
+    ("Stop the music", False), ("cancel my timer", False), ("okay", False), ("", False), ("Don't stop", False)])
+def test_is_stop(text, yes):
+    assert interrupt.is_stop(text) is yes
+
+
+def test_only_a_call_from_the_user_counts():
+    said = "You're on the Activity page for the past hour. You've spent thirteen cents, mostly on one app."
+    assert interrupt.calls_him("Stop.", said) and interrupt.calls_him("Okay, stop", said) and interrupt.calls_him("Owen?", said)
+    for own in ("the activity page for the past", "In the pulse, I'll use my third", "Yes, you owe me a", ""):
+        assert not interrupt.calls_him(own, said)
+    assert not interrupt.calls_him("stop", "Say stop when you want me to be quiet.")
+
+
+def test_a_soft_voice_is_read_and_cuts_him_off():
+    import time
+    heard, cut = iter(["", "the activity page", "stop stop"]), []
+
+    class Quiet:
+        maybe = True
+
+        def heard(self, s):
+            return np.ones(RATE, dtype=np.float32) * 0.005
+
+    class Reader:
+        def quick(self, audio):
+            return next(heard)
+    li = interrupt.Listener(Quiet(), Reader(), "This is the activity page.", cut.append)
+    li.EVERY = 0.0
+    for _ in range(200):
+        li.frame()
+        time.sleep(0.005)
+        if cut:
+            break
+    li.frame()
+    assert cut == ["stop stop"] and li.done
+
+
+def test_soft_voice_is_noticed_but_echo_alone_is_not():
+    def maybe(user):
+        seen = []
+
+        class Spy(BargeIn):
+            def feed(self, frame, t):
+                out = super().feed(frame, t)
+                seen.append(self.maybe)
+                return False and out
+        scene(0.02, user, Spy(0.01))
+        return sum(seen[-25:])
+    assert maybe(0.012) > 3 * max(1, maybe(0.0))
+
+
+async def test_stop_while_working_ends_the_work(memory):
+    import threading
+    from types import SimpleNamespace as N
+    o = owen(memory, "Stop.", "x")
+    o.loop, o._recording, o.mic_muted = asyncio.get_running_loop(), False, threading.Event()
+    frames = iter([np.full(FRAME, 1500, dtype=np.int16)] * 8 + [np.zeros(FRAME, dtype=np.int16)] * 200)
+    o.mic = N(muted=threading.Event(), read=lambda timeout=0: next(frames))
+    o.stt.quick = lambda a: "Stop."
+    o._work = asyncio.create_task(asyncio.sleep(30))
+    await asyncio.wait_for(asyncio.to_thread(o._hear_stop, threading.Event()), 5)
+    with pytest.raises(asyncio.CancelledError):
+        await o._work
+
+
+async def test_hearing_starts_during_the_pause(memory):
+    """The careful hearing is already done when the pause ends, and is thrown away if the user goes on."""
+    from types import SimpleNamespace as N
+    for tail, want_calls in ((0.0, 1), (0.05, 2)):
+        o = owen(memory, "Search chart of luck.", "Search Jar of Love.")
+        o.llm = FakeLLM(reply("Search Jar of Love."), reply("Search Jar of Love live."))
+        o.loop, seen = asyncio.get_running_loop(), []
+        o.agent = N(prefetch=seen.append)
+        spoken = np.ones(RATE, dtype=np.float32) * 0.02
+
+        def record(complete, **k):
+            assert complete(spoken) == 0.8
+            return np.concatenate([spoken, np.full(FRAME * 4, tail, dtype=np.float32)])
+        o._record = record
+        text = await o.listen(1)
+        assert len(o.llm.calls) == want_calls and seen == ["Search chart of luck."]
+        assert text == ("Search Jar of Love." if want_calls == 1 else "Search Jar of Love live.")
+
+
+def test_a_finished_sentence_waits_less():
+    from owen.voice.stt import record_utterance
+
+    def frames_used(answer):
+        loud, still = np.full(FRAME, 1500, dtype=np.int16), np.zeros(FRAME, dtype=np.int16)
+        n = [0]
+
+        class M:
+            def read(self, timeout=0):
+                n[0] += 1
+                return loud if n[0] <= 20 else still
+        record_utterance(M(), min_rms=0.01, complete=lambda a: answer)
+        return n[0] - 20
+    assert frames_used(True) < frames_used(0.8) < frames_used(False)

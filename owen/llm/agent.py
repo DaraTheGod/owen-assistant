@@ -32,7 +32,7 @@ Your replies are SPOKEN aloud, so:
 - For current facts (news, prices, weather, scores) use a tool; never answer them from memory. Your memory is out of date: if the tool doesn't give the answer, say you couldn't find it.
 - If a task is too hard for you (deep reasoning, long writing, tricky code), call the escalate tool.
 - You can operate this laptop like its owner does. Opening something is never the end: work out what the user wants to have happened and get there. For anything inside an app or website (search, select, play, scroll to, open a chat, write, fill in, change a setting, use a menu, full screen, go back, or 'open X and do Y'), call computer_task once with the COMPLETE goal in plain words, including what "it" or "that" refers to from the conversation. Don't do it in small pieces and don't ask which button to use; it sees the screen.
-- For questions about something you have just read, use ask_document. To read for the user: research = search the web, read many pages and sum them up; summarize_document = the page, PDF or document in front of them, all of it; computer_task = read several pages inside one app or site (say in the goal what to find out). When such a tool returns a summary, give the user the substance in about 4 to 6 sentences, the main answer first: not one sentence, and not every detail, because they are listening. They can ask for more.
+- For questions about something you have just read, use ask_document. To read for the user: research = search the web, read many pages and sum them up; summarize_document = the page, PDF or document in front of them, all of it; computer_task = read several pages inside one app or site (say in the goal what to find out). When such a tool returns a summary, give the substance in 2 to 4 short sentences, the main answer first. They are listening, not reading: leave out details and offer them instead.
 - When the user corrects you ("no, I said ...", "not that one"), do the last request again with the correction, without arguing.
 - If computer_task comes back with a question and the user answers, call computer_task again with the answer and the original goal.
 - Use plan_task only for long jobs that mix different tools (files, web research, reminders) with the screen.
@@ -45,6 +45,26 @@ ESCALATE_SCHEMA = {"type": "function", "function": {
     "name": "escalate",
     "description": "Hand this turn to a stronger, more expensive model. Use only for hard reasoning, long writing or complex code.",
     "parameters": {"type": "object", "properties": {"reason": {"type": "string"}}, "required": ["reason"]}}}
+
+# Their result is already a finished spoken answer. The model says when nothing else is left to do; then it is
+# spoken as it is, instead of waiting for the model to say it again in other words.
+SPOKEN_TOOLS = {"look_at_screen", "computer_task", "search_in_app", "summarize_document", "ask_document", "look_up",
+                "research", "translate"}
+LAST_STEP = {"type": "boolean", "description": "true when this completes everything the user asked for; its result is "
+             "then spoken to them directly. false when another step must follow."}
+
+
+def with_last_step(schemas: list[dict]) -> list[dict]:
+    out = []
+    for s in schemas:
+        f = s["function"]
+        if f["name"] in SPOKEN_TOOLS:
+            p = f["parameters"]
+            s = {**s, "function": {**f, "parameters": {**p, "properties": {**p.get("properties", {}),
+                                                                           "last_step": LAST_STEP}}}}
+        out.append(s)
+    return out
+
 
 ConfirmFn = Callable[[str], Awaitable[bool]]
 NotifyFn = Callable[[str], Awaitable[None]]
@@ -76,6 +96,7 @@ def _attr(obj: Any, name: str, default: Any = None) -> Any:
 
 
 class Agent:
+    _emb: Any = None                          # memory lookup already under way (see prefetch)
     def __init__(self, llm: ChatBackend, tools: ToolRegistry, memory: MemoryStore, cfg: dict,
                  confirm: ConfirmFn | None = None, notify: NotifyFn | None = None) -> None:
         self.llm = llm
@@ -106,6 +127,16 @@ class Agent:
         return self.memory.recent_turns(limit=ag.get("history_turns", 20),
                                         max_age_hours=ag.get("history_hours", 6))
 
+    def prefetch(self, user_text: str) -> None:
+        """Start looking up memories while the user is still finishing the sentence."""
+        embed = getattr(self.llm, "embed", None)
+        mem = self.memory
+        if embed is None or self._emb is not None or not hasattr(mem, "search_facts"):
+            return
+        if mem.list_facts() or mem.list_episodes():
+            self._emb = asyncio.ensure_future(embed([user_text]))
+            self._emb.add_done_callback(lambda t: t.cancelled() or t.exception())
+
     async def _recall(self, user_text: str) -> str:
         """Saved facts and past episodes related to what the user just said, as a system-prompt block."""
         mem, mc = self.memory, self.cfg.get("memory", {}) or {}
@@ -115,12 +146,17 @@ class Agent:
             if not mem.list_facts() and not mem.list_episodes():
                 return ""
             emb = None
-            embed = getattr(self.llm, "embed", None)
-            if embed is not None:
-                vecs = await embed([user_text])
-                emb = vecs[0] if vecs else None
+            self.prefetch(user_text)
+            task, self._emb = self._emb, None
+            if task is not None:
+                try:                              # a nicety worth a moment, not a second
+                    vecs = await asyncio.wait_for(asyncio.shield(task), 0.3)
+                    emb = vecs[0] if vecs else None
+                except Exception:  # noqa: BLE001 - slow or offline: go by the words
+                    log.debug("recall without embedding")
             ms = float(mc.get("min_score", 0.3))
-            facts = mem.search_facts(user_text, emb, k=int(mc.get("recall_k", 4)), min_score=ms)
+            known = mem.list_facts()
+            facts = known if task is not None and emb is None and len(known) <= 12 else mem.search_facts(user_text, emb, k=int(mc.get("recall_k", 4)), min_score=ms)
             eps = mem.search_episodes(user_text, emb, k=int(mc.get("recall_episodes", 2)), min_score=ms)
         except Exception as e:  # noqa: BLE001 - recall must never break a turn
             log.warning("memory recall failed: %s", e)
@@ -190,7 +226,7 @@ class Agent:
 
     async def _loop(self, messages: list[dict], route: str) -> str:
         max_steps = self.cfg.get("agent", {}).get("max_tool_steps", 12)
-        schemas = self.tools.schemas()
+        schemas = with_last_step(self.tools.schemas())
         if route != "smart":
             schemas = schemas + [ESCALATE_SCHEMA]
         nudged = False
@@ -213,9 +249,20 @@ class Agent:
             messages.append({"role": "assistant", "content": _attr(msg, "content") or "",
                              "tool_calls": [_call_dict(c) for c in calls]})
             results = await asyncio.gather(*(self._run_tool(c) for c in calls))
+            if len(calls) == 1 and self._speak_as_is(calls[0], results[0]):
+                return results[0]
             for c, out in zip(calls, results):
                 messages.append({"role": "tool", "tool_call_id": _attr(c, "id"), "content": out})
         return self._out_of_steps(messages)
+
+    @staticmethod
+    def _speak_as_is(call: Any, result: str) -> bool:
+        try:
+            last = _args(call).get("last_step") is True
+        except (ValueError, AttributeError):
+            return False
+        return last and _attr(_attr(call, "function"), "name") in SPOKEN_TOOLS and bool(result.strip()) \
+            and not result.startswith(("Error", "I couldn't", "The user did not"))
 
     def _out_of_steps(self, messages: list[dict]) -> str:
         """What to say when the step cap is hit. Sub-agents override this."""
@@ -237,6 +284,8 @@ class Agent:
             args = _args(call)
         except ValueError:
             return "Error: arguments were not valid JSON."
+        if name in SPOKEN_TOOLS and isinstance(args, dict):
+            args = {k: v for k, v in args.items() if k != "last_step"}
         return await self.run_tool(name, args)
 
     async def run_tool(self, name: str, args: dict) -> str:

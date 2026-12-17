@@ -160,8 +160,9 @@ class Owen:
         self.skill_context = {"llm": self.llm, "memory": self.memory, "cfg": cfg,
                               "events": self.events, "tasks": self.tasks, "jobs": self.jobs,
                               "tools": self.tools, "confirm": self.confirm, "notify": self.notify,
-                              "background": self.background}
+                              "background": self.background, "routines": DATA / "routines.db"}
         self.tools.discover(context=self.skill_context)
+        self.routines = self.skill_context.get("routine_store")
         self.last_talk_end = float("-inf")   # when the last conversation ended (attentive window)
         self.router = Router(available=lambda n: self.tools.get(n) is not None,
                              enabled=cfg.get("skills", {}).get("router_fast_path", True))
@@ -198,11 +199,23 @@ class Owen:
 
     async def handle(self, text: str) -> str:
         """Simple commands go straight to a tool (no LLM call); everything else goes to the agent."""
+        name = self._routine(text)
+        if name:
+            log.info("routine trigger: %s", name)
+            return await self.agent.direct(text, "run_routine", {"name": name})
         m = self.router.match(text)
         if m:
             log.info("fast path: %s %s", m.tool, m.args)
             return await self.agent.direct(text, m.tool, m.args)
         return await self.agent.respond(text)
+
+    def _routine(self, text: str) -> str | None:
+        """Name of a saved routine this phrase triggers ("good night"), or None."""
+        try:
+            return self.routines.match_trigger(text) if self.routines else None
+        except Exception:   # a broken db must never block normal commands
+            log.exception("routine match failed")
+            return None
 
     async def _on_reminder(self, label: str = "", timer_id: int = 0) -> None:
         who = f", {self.title}" if self.title else ""
@@ -452,7 +465,7 @@ class Owen:
             plain = strip_greeting(text)
             if rest is None and plain:
                 attentive = time.monotonic() - self.last_talk_end < float(v.get("attentive_seconds", 90))
-                if v.get("idle_commands", True) and self.router.match(plain):
+                if v.get("idle_commands", True) and (self.router.match(plain) or self._routine(plain)):
                     rest, why = plain, "clear command"   # "open YouTube" works even without the name
                 elif attentive and looks_like_command(plain):
                     rest, why = plain, "sounds like a command, we just talked"

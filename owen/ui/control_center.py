@@ -6,6 +6,7 @@ Later phases add their own sections via `add_section`.
 """
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import logging
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
     QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QStackedWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QComboBox,
 )
@@ -231,6 +232,7 @@ class ControlCenter(QWidget):
         self.add_section("Skills & safety", self._skills())
         self.add_section("Activity", self._activity())
         self.add_section("Memory", self._memory())
+        self.add_section("Routines", self._routines())
         self.add_section("About", self._about())
         self.nav.setCurrentRow(0)
 
@@ -392,6 +394,69 @@ class ControlCenter(QWidget):
                 self.owen.memory.clear()
                 refresh()
         clear.clicked.connect(do_clear)
+        self._refreshers.append(refresh)
+        return w
+
+    def _routines(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.addWidget(QLabel("Routines & learned skills", objectName="h1"))
+        lay.addWidget(QLabel("Say 'when I say good night, ...' or 'learn how to ...' to add one.",
+                             objectName="muted"))
+        items = QListWidget()
+        lay.addWidget(items)
+        row = QHBoxLayout()
+        run_b, ren_b, del_b = QPushButton("Run now"), QPushButton("Rename"), QPushButton("Delete", objectName="danger")
+        for b in (run_b, ren_b, del_b):
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        status = QLabel("", objectName="muted")
+        lay.addWidget(status)
+
+        def store():
+            return getattr(self.owen, "routines", None)
+
+        def refresh() -> None:
+            items.clear()
+            s = store()
+            for r in (s.list() if s else []):
+                kind = "skill" if r["kind"] == "learned" else "routine"
+                need = f" — needs {', '.join(r['params'])}" if r["params"] else ""
+                items.addItem(f"{r['name']}  [{kind}, {len(r['steps'])} steps]{need}")
+                items.item(items.count() - 1).setData(Qt.UserRole, r["name"])
+
+        def selected() -> str | None:
+            it = items.currentItem()
+            return it.data(Qt.UserRole) if it else None
+
+        def do_run() -> None:
+            name, loop = selected(), getattr(self.owen, "loop", None)
+            if not name or not loop or not loop.is_running():
+                return
+            status.setText(f"Running '{name}'...")
+            fut = asyncio.run_coroutine_threadsafe(
+                self.owen.agent.run_tool("run_routine", {"name": name}), loop)
+            fut.add_done_callback(lambda f: log.info("routine %s: %s", name,
+                                                     f.exception() or f.result()))
+
+        def do_rename() -> None:
+            name, s = selected(), store()
+            if not name or not s:
+                return
+            new, ok = QInputDialog.getText(self, "Owen", f"New name for '{name}':", text=name)
+            if ok and new.strip() and s.rename(name, new.strip()):
+                refresh()
+
+        def do_delete() -> None:
+            name, s = selected(), store()
+            if name and s and QMessageBox.question(self, "Owen", f"Delete '{name}'?") == QMessageBox.Yes:
+                s.delete(name)
+                refresh()
+
+        run_b.clicked.connect(do_run)
+        ren_b.clicked.connect(do_rename)
+        del_b.clicked.connect(do_delete)
         self._refreshers.append(refresh)
         return w
 

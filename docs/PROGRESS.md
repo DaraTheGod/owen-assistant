@@ -13,7 +13,7 @@ Last updated: 2026-12-17 · Tests: **300 passed** · Spec: [PLAN.md](PLAN.md) (�
 | 5 | UI Automation, vision, Settings, Playwright browser, shell | ✅ done | 977b132, b66ebe8, 9bb6ef2 |
 | 6 | Long-term memory (remember / forget / what do you remember) | ✅ done | 0c61e7d |
 | 7 | More skills: search, to-dos/reminders, laptop, briefing, calendar, translate, docs, dev, modes | ✅ done | c739ff3 |
-| 8 | Routines & learning new skills (§14c) | ⬜ todo | |
+| 8 | Routines & learning new skills (§14c): `owen/skills/routines.py` (SQLite `data/routines.db`), create/list/rename/delete(🔴)/run by voice, saying a routine's name runs it, `learn_skill` records a task once and saves a recipe with parameters (replay falls back to the AI loop on a failed step), same safety levels; Control Center "Routines" page | ✅ done | see Git |
 | 9 | Proactive alerts (§14d) — silent when `modes.STATE.quiet` | ⬜ todo | |
 | 10 | Optional Rust upgrades (only after measuring) | ⬜ optional | |
 
@@ -37,15 +37,14 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 | 10 | setup.exe installer (start with Windows + on/off toggle) | ⬜ todo — **needs OK to install PyInstaller**; Inno Setup also needed | |
 
 ## Next steps, in order
-1. Phase 8: routines ("good night" by voice) and record/replay a learned browser task.
-2. Phase 9: proactive alerts (battery 15%, build finished, VIP Telegram), quiet in focus/gaming.
-3. Items 7 + 10: package with PyInstaller + Inno Setup, test the installed build (paths, data dir, mic,
+1. Phase 9: proactive alerts (battery 15%, build finished, VIP Telegram), quiet in focus/gaming.
+2. Items 7 + 10: package with PyInstaller + Inno Setup, test the installed build (paths, data dir, mic,
    UIA permissions, autostart toggle), fix what breaks there.
-4. Phase 10 only if something measured is slow.
+3. Phase 10 only if something measured is slow.
 
 ## Git
 - Pushed up to: **2030da7**.
-- Local, not pushed: listening/follow-up voice fix.
+- Local, not pushed: 09ba019 (listening/follow-up voice fix), Phase 8 commit (routines).
 
 ## Known issues / notes
 - Wake word model `models/hey_owen.onnx` is custom; spoken "Owen, ..." and Ctrl+Alt+O are fallbacks.

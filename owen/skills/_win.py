@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
 from ctypes import wintypes
 from pathlib import Path
 
@@ -17,6 +18,47 @@ def chrome_path() -> str | None:
             if p.exists():
                 return str(p)
     return None
+
+
+def program_dirs() -> list[Path]:
+    """Where installers put command-line programs for one user, whether or not they are on PATH."""
+    local, roaming = os.environ.get("LOCALAPPDATA"), os.environ.get("APPDATA")
+    dirs = [Path.home() / ".local" / "bin"]
+    if roaming:
+        dirs.append(Path(roaming) / "npm")
+    for base in ([Path(local) / "Programs"] if local else []) + [
+            Path(os.environ[e]) for e in ("ProgramFiles", "ProgramFiles(x86)") if os.environ.get(e)]:
+        try:
+            dirs += [d for d in base.glob("*/bin") if d.is_dir()]
+        except OSError:
+            continue
+    return dirs
+
+
+def find_program(name: str) -> str | None:
+    """Full path of a command: PATH first, then the usual install folders."""
+    if found := shutil.which(name):
+        return found
+    for d in program_dirs():
+        for ext in (".exe", ".cmd"):
+            if (d / (name + ext)).is_file():
+                return str(d / (name + ext))
+    return None
+
+
+def stop_tree(pid: int) -> None:
+    """Stop a program Owen started together with everything it started (npm -> node -> dev server)."""
+    import psutil
+    try:
+        top = psutil.Process(pid)
+        family = [*top.children(recursive=True), top]
+    except psutil.NoSuchProcess:
+        return
+    for p in family:
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
 
 
 def windows() -> list[tuple[int, str]]:

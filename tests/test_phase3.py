@@ -10,7 +10,7 @@ from owen.core.events import EventBus
 from owen.core.safety import Safety
 from owen.core.tasks import TaskManager
 from owen.llm.router import Match, Router
-from owen.skills import _projects, coding, dev, jobs as jobs_skill
+from owen.skills import _win, _projects, coding, dev, jobs as jobs_skill
 
 
 @pytest.fixture
@@ -129,6 +129,7 @@ def test_find_project_remembers_current(proj_cfg):
 
 async def test_code_task_missing_cli(proj_cfg, events, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(_win, "program_dirs", lambda: [])
     tools = {t.name: t for t in coding.make_tools(proj_cfg, TaskManager(events))}
     out = await tools["code_task"].run({"task": "fix it", "project": "owen assistant"})
     assert "isn't installed" in out and "npm install" in out
@@ -145,6 +146,7 @@ async def test_code_task_runs_in_background(proj_cfg, events, done_events, monke
     async def fake_diff(path):
         return "Changed 1 file, 3 added."
     monkeypatch.setattr(shutil, "which", lambda name: None if name == "code" else f"C:/bin/{name}.exe")
+    monkeypatch.setattr(_win, "program_dirs", lambda: [])
     monkeypatch.setattr(coding, "run_process", fake_run)
     monkeypatch.setattr(coding, "diff_summary", fake_diff)
     cfg = {"coding": {**proj_cfg["coding"], "open_vscode": True}}
@@ -168,6 +170,7 @@ async def test_code_task_failure_reports(proj_cfg, events, done_events, monkeypa
     async def fake_diff(path):
         return ""
     monkeypatch.setattr(shutil, "which", lambda name: None if name == "code" else f"C:/bin/{name}.exe")
+    monkeypatch.setattr(_win, "program_dirs", lambda: [])
     monkeypatch.setattr(coding, "run_process", fake_run)
     monkeypatch.setattr(coding, "diff_summary", fake_diff)
     tm = TaskManager(events)
@@ -203,3 +206,58 @@ def test_dev_tool_safety():
 ])
 def test_router_open_project(text, expected):
     assert Router().match(text) == expected
+
+
+def test_programs_are_found_without_path_and_vscode_gets_the_folder(monkeypatch, tmp_path):
+    """VS Code and Claude Code are often installed but not on PATH."""
+    bin_dir = tmp_path / "VS Code" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "code.cmd").write_text("")
+    (bin_dir.parent / "Code.exe").write_text("")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(_win, "program_dirs", lambda: [bin_dir])
+    assert _win.find_program("code") == str(bin_dir / "code.cmd")
+    assert _win.find_program("claude") is None
+    started = []
+    monkeypatch.setattr(coding.subprocess, "Popen", lambda args, **k: started.append(args))
+    assert coding.open_in_vscode(tmp_path / "C# POS")
+    assert started == [[str(bin_dir.parent / "Code.exe"), str(tmp_path / "C# POS")]]
+
+
+def test_project_info_lists_the_real_commands(tmp_path):
+    (tmp_path / ".env").write_text("KEY=secret")
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "package.json").write_text('{"scripts": {"dev": "vite", "test": "vitest run"}}')
+    (tmp_path / "pom.xml").write_text("")
+    text = _projects.about(tmp_path)
+    assert "pom.xml" in text and "dev = vite" in text and "web/package.json are not installed" in text
+    assert ".env" not in text and "secret" not in text
+
+
+async def test_cancel_stops_the_server_behind_the_command(tmp_path):
+    import sys
+
+    import psutil
+    (tmp_path / "server.py").write_text(
+        "import os, time\nopen('pid.txt', 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+    kept = {}
+
+    class Jobs:
+        id = 1
+
+        def start(self, title, work):
+            kept["job"] = asyncio.create_task(work())
+            return self
+    tools = {t.name: t for t in dev.make_tools({}, None, Jobs())}
+    await tools["run_and_watch"].run({"command": f'"{sys.executable}" server.py', "project": str(tmp_path)})
+    pid_file = tmp_path / "pid.txt"
+    for _ in range(100):
+        await asyncio.sleep(0.1)
+        if pid_file.exists() and pid_file.read_text():
+            break
+    pid = int(pid_file.read_text())
+    assert psutil.pid_exists(pid)
+    kept["job"].cancel()
+    await asyncio.gather(kept["job"], return_exceptions=True)
+    psutil.wait_procs([p for p in psutil.process_iter() if p.pid == pid], timeout=5)
+    assert not psutil.pid_exists(pid)

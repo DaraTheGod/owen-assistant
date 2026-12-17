@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from pathlib import Path
 
@@ -53,3 +54,25 @@ def find_project(name: str | None, cfg: dict) -> Path | None:
         current = candidates[near[0]]
         return current
     return None
+
+
+def about(path: Path) -> str:
+    """What is in a project's top folder and the commands it defines itself, so nobody has to guess them."""
+    try:
+        items = sorted(path.iterdir(), key=lambda q: q.name.lower())
+    except OSError:
+        return f"I can't read {path.name}."
+    files = [q.name for q in items if q.is_file() and not q.name.lower().startswith(".env")]
+    dirs = [q.name for q in items if q.is_dir() and not q.name.startswith(".")]
+    out = [f"{path.name}. Files: {', '.join(files[:40]) or 'none'}. Folders: {', '.join(dirs[:30]) or 'none'}."]
+    for folder in [path, *(path / d for d in dirs[:30] if d != "node_modules")]:
+        try:
+            scripts = json.loads((folder / "package.json").read_text("utf-8-sig")).get("scripts") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        where = "package.json" if folder == path else f"{folder.name}/package.json"
+        out.append(f"Scripts in {where}: " + (", ".join(f"{k} = {str(v)[:80]}" for k, v in list(scripts.items())[:15])
+                                              or "none") + ".")
+        if not (folder / "node_modules").is_dir():
+            out.append(f"Packages for {where} are not installed yet.")
+    return "\n".join(out)

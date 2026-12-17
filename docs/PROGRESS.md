@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-17 · Tests: **339 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-17 · Tests: **343 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -41,10 +41,10 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **db49a0d**. Local, not pushed: the File Explorer rename commit.
+- Pushed up to: **18fc96d**. Local, not pushed: the coding-tools commit.
 
 ## Known issues / notes
-- Coding tools on this laptop (checked 2026-12-17): VS Code's `code` and `claude` are installed but not on PATH, and `coding.project_dirs` is empty, so open_project / code_task can't find them or projects in D:\Dara yet. Not fixed; offered to the user.
+- Coding tools: `_win.find_program` finds VS Code and Claude Code when they are not on PATH; `coding.project_dirs` = D:/Dara and ~/source/repos (repo and installed config). `project_info` (read-only) gives the project's real commands so the model doesn't guess. Cancel stops the whole process tree. Live-tested: opening a folder in VS Code, a real Claude Code fix on a throwaway repo, then its tests. A dev server never "finishes", so Owen doesn't announce when it is up. The coding agent edits files but can't run commands.
 - 2026-12-17: the NEXUS Island widget (always on top, top centre) lay over YouTube's search box and took Owen's clicks. Every operator click now checks which window would receive it (`_input.clear_point`), uses an uncovered spot of the control, or focuses/presses the control directly.
 - Operator, live: renaming a file in File Explorer works and no longer asks for a "yes" (Enter after typed text still asks in every other app). "Go back" on YouTube worked but took 17 s.
 - Talking over Owen (`owen/voice/aec.py`): echo canceller + detector. Tested with simulated voices and the laptop's real echo; needs the user's own voice. `voice.barge_in: false` turns it off. Confirm questions can't be interrupted; their yes/no uses local Whisper only.

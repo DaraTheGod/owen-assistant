@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from owen.core.safety import Safety
-from owen.skills import _projects
+from owen.skills import _projects, _win
 from owen.skills.base import Tool, tool
 
 log = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ async def run_process(cmd: list[str], cwd: Path, stdin_text: str | None, timeout
         out, _ = await asyncio.wait_for(
             proc.communicate(stdin_text.encode("utf-8") if stdin_text is not None else None), timeout)
     except (asyncio.TimeoutError, asyncio.CancelledError):
-        proc.kill()
+        _win.stop_tree(proc.pid)
         await proc.wait()
         raise
     return proc.returncode or 0, out.decode("utf-8", errors="replace")
@@ -76,9 +76,12 @@ async def diff_summary(path: Path) -> str:
 
 
 def open_in_vscode(path: Path) -> bool:
-    exe = shutil.which("code")
+    exe = _win.find_program("code")
     if not exe:
         return False
+    app = Path(exe).parent.parent / "Code.exe"       # the real program: no .cmd quoting trouble with odd folder names
+    if app.is_file():
+        exe = str(app)
     subprocess.Popen([exe, str(path)], creationflags=NO_WINDOW if os.name == "nt" else 0)
     return True
 
@@ -103,7 +106,7 @@ def make_tools(cfg: dict, jobs) -> list[Tool]:
         if open_in_vscode(path):
             return f"Opened {path.name} in VS Code."
         os.startfile(str(path))  # type: ignore[attr-defined]
-        return f"VS Code's 'code' command isn't on PATH, so I opened the {path.name} folder instead."
+        return f"I couldn't find VS Code, so I opened the {path.name} folder instead."
 
     async def code_task(task: str, project: str | None = None) -> str:
         path = where(project)
@@ -112,7 +115,7 @@ def make_tools(cfg: dict, jobs) -> list[Tool]:
         if jobs is None:
             return "Background tasks aren't available."
         name, cmd = agent_command(cfg)
-        if not shutil.which(cmd[0]):
+        if not _win.find_program(cmd[0]):
             return f"The {name} coding agent isn't installed. {INSTALL_HINT.get(name, '')}".strip()
         if coding.get("open_vscode", True):
             open_in_vscode(path)
@@ -126,7 +129,7 @@ def make_tools(cfg: dict, jobs) -> list[Tool]:
                     f.write(task)
                 args = [a.replace("{task_file}", task_file) for a in args]
                 stdin_text = None
-            args[0] = shutil.which(args[0]) or args[0]
+            args[0] = _win.find_program(args[0]) or args[0]
             try:
                 code, out = await run_process(args, path, stdin_text, timeout)
             except asyncio.TimeoutError:

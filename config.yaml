@@ -106,7 +106,7 @@ proactive:                # Owen speaks up on his own (toast only while focus/ga
 
 coding:
   agent: claude           # coding agent CLI for "fix the bug in X": claude (Claude Code) or aider
-  project_dirs: []        # folders that hold your projects, e.g. ["D:/Dara"]; empty = ~/Projects, ~/source/repos ...
+  project_dirs: ["D:/Dara", "~/source/repos"]  # folders that hold your projects; empty = ~/Projects, ~/source/repos ...
   open_vscode: true       # open the project in VS Code when a coding task starts
   timeout_minutes: 30     # stop a coding task that runs longer than this
 

@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from owen.core.safety import Safety
-from owen.skills import _projects
+from owen.skills import _projects, _win
 from owen.skills.base import Tool, tool
 
 NO_WINDOW = 0x08000000
@@ -119,6 +119,12 @@ def make_tools(cfg: dict, llm=None, jobs=None) -> list[Tool]:
             code, out = await agit(path, "push", "-u", "origin", branch, timeout=180)
         return f"Pushed {path.name}." if code == 0 else f"Push failed: {out[-300:]}"
 
+    def project_info(project: str | None = None) -> str:
+        path = _projects.find_project(project, cfg)
+        if not path:
+            return f"I couldn't find the {project} project." if project else "Which project?"
+        return _projects.about(path)
+
     def list_ports() -> str:
         import psutil
         rows: dict[int, str] = {}
@@ -153,7 +159,7 @@ def make_tools(cfg: dict, llm=None, jobs=None) -> list[Tool]:
             try:
                 out, _ = await proc.communicate()
             except asyncio.CancelledError:
-                proc.kill()
+                _win.stop_tree(proc.pid)      # also the dev server behind npm
                 raise
             tail = out.decode("utf-8", errors="replace").strip()[-1500:]
             head = "Passed (exit 0)." if proc.returncode == 0 else f"Failed with exit code {proc.returncode}."
@@ -172,7 +178,7 @@ def make_tools(cfg: dict, llm=None, jobs=None) -> list[Tool]:
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), BUILD_TIMEOUT)
         except asyncio.TimeoutError:
-            proc.kill()
+            _win.stop_tree(proc.pid)
             return f"It was still running after {BUILD_TIMEOUT // 60} minutes, so I stopped it."
         if proc.returncode == 0:
             return "It passed, nothing to explain."
@@ -197,6 +203,9 @@ def make_tools(cfg: dict, llm=None, jobs=None) -> list[Tool]:
         return "No containers are running." if not lines else "\n".join(lines[:15])
 
     return [
+        tool("project_info", "What kind of project it is and the run, test and build commands it defines. Always call "
+             "this before run_and_watch or explain_build_failure; never guess the command.",
+             {"project": PROJECT})(project_info),
         tool("git_status", "Branch and changed files of a code project.", {"project": PROJECT})(git_status),
         tool("git_diff_summary", "Which files changed and by how much (uncommitted).",
              {"project": PROJECT})(git_diff_summary),
@@ -212,7 +221,8 @@ def make_tools(cfg: dict, llm=None, jobs=None) -> list[Tool]:
              describe=lambda a: (f"{'Force-push' if a.get('force') else 'Push'} "
                                  f"{a.get('project') or 'the current project'} to GitHub"))(git_push),
         tool("list_ports", "Which programs are listening on local dev ports (dev servers, databases).")(list_ports),
-        tool("run_and_watch", "Run a shell command (tests, build) in a project in the background and report.",
+        tool("run_and_watch", "Run a shell command (tests, build) in a project in the background and report. "
+             "Take the command from project_info.",
              {"type": "object", "properties": {"command": {"type": "string"}, "project": PROJECT},
               "required": ["command"]}, safety=Safety.CONFIRM,
              describe=lambda a: f"Run '{a.get('command')}' in {a.get('project') or 'the current project'}")(

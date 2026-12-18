@@ -258,6 +258,23 @@ Fixed from these:
   Live words: `StateBus.words` -> the glow window draws subtitles at the bottom (last ~3 lines) while listening and
   thinking; the cleaned-up text replaces them when Owen starts working.
 
+## Live hearing (2026-12-18)
+- Why: after the user stopped, Owen waited 1–3.5 s for the cloud ears, and captions came only at pauses.
+- Tested on the user's voice (docs/reports/2026-12-18-live-hearing.md): AssemblyAI streaming had the text ready when
+  the user stopped (0.0–0.2 s) and got 4 of 5 sentences fully right; Whisper 0, cloud ears 1 (and once gave up).
+- Done: `voice/live.py` — one websocket per request (`Live`): every mic frame goes to the service while recording
+  (`Tap` in `_record`), words come back and are the caption (`bus.words`), `settle()` = ForceEndpoint + the finished
+  text, closed right after the request (billing stops). Whisper keeps the wake word, fixed commands, "stop" and the
+  spoken "yes" (confirm questions never use the live text). The cloud ears now run only when live hearing fails.
+  Timing line step "cloud ears" is now "hearing".
+- Credit: `voice/live_usage.py` counts the billed seconds per key (hash only) in `data/live_usage.json`; the control
+  center (AI models → Keys) has the AssemblyAI key field, Owen's estimate of what is left of the $50 free credit,
+  and a dashboard button. A refused key (out of credit / not accepted) is said once and skipped for an hour; a new key
+  starts a new count. Voice page: `live_ears`, `cloud_ears` switches.
+- Live check with Owen's code (synthetic voices, real service): word-perfect, text ready 0.00 s after "stopped",
+  even when speech starts before the connection is open (0.75 s).
+- Installed build: the key must be pasted once in the Control Center (the installed .env is separate).
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
@@ -268,7 +285,7 @@ Fixed from these:
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **3cd5a3c** (2026-12-18). Local, not pushed: the commits after it.
+- Pushed up to: **092d85f** (2026-12-18). Local, not pushed: the commits after it.
 
 ## Known issues / notes
 - 2026-12-18 18:21: the laptop hard-reset (Kernel-Power 41, bugcheck 0, no power button, on AC, ~7 GB free) during
@@ -324,3 +341,4 @@ Fixed from these:
 
 ## Reports
 Put short reports in `docs/reports/` (e.g. `2026-12-17-install-test.md`) and link them here.
+- `docs/reports/2026-12-18-live-hearing.md` — AssemblyAI vs Whisper vs cloud ears on the user's voice.

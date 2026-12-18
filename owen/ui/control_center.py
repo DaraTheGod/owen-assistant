@@ -79,6 +79,9 @@ VOICE = [
     Field(("voice", "follow_up_seconds"), "Follow-up window (s)", "float", lo=0, hi=30, step=1),
     Field(("voice", "tts_voice"), "Voice", hint="edge-tts voice name"),
     Field(("voice", "tts_rate"), "Speaking rate", hint='e.g. "+5%"'),
+    Field(("voice", "live_ears"), "Live hearing (AssemblyAI; words while you talk)", "bool",
+          hint="needs the AssemblyAI key on the AI models page"),
+    Field(("voice", "cloud_ears"), "Cloud ears (backup when live hearing fails)", "bool"),
     Field(("voice", "stt_model"), "Speech model (restart)", "choice",
           choices=("tiny.en", "base.en", "small.en", "medium.en")),
 ]
@@ -103,7 +106,8 @@ MODELS = [
     Field(("agent", "max_tool_steps"), "Max tool steps per request", "int", lo=1, hi=50),
     Field(("agent", "history_turns"), "Short-term memory (messages)", "int", lo=0, hi=200),
 ]
-SECRETS = [("OPENROUTER_API_KEY", "OpenRouter API key")]
+SECRETS = [("OPENROUTER_API_KEY", "OpenRouter API key"),
+           ("ASSEMBLYAI_API_KEY", "AssemblyAI key (live hearing)")]
 
 
 def _get(cfg: dict, path: tuple[str, ...]) -> Any:
@@ -336,12 +340,38 @@ class ControlCenter(QWidget):
                     set_env_value(ENV, name, v)
                     self._apply_secret(name, v)
                     upd()
+                    for r in self._refreshers:      # e.g. the live-hearing balance of the new key
+                        r()
             btn.clicked.connect(apply)
             upd()
             row.addWidget(status, 1)
             row.addWidget(entry, 2)
             row.addWidget(btn)
             lay.addLayout(row)
+        self._live_balance(lay)
+
+    def _live_balance(self, lay: QVBoxLayout) -> None:
+        """AssemblyAI shows the real balance only on its dashboard: Owen's own count per key, plus a link."""
+        import os
+
+        from owen.voice.live_usage import DASHBOARD, LiveUsage, describe
+        row = QHBoxLayout()
+        info = QLabel(wordWrap=True, objectName="muted")
+        dash = QPushButton("Open AssemblyAI dashboard")
+        dash.clicked.connect(lambda: __import__("webbrowser").open(DASHBOARD))
+        row.addWidget(info, 1)
+        row.addWidget(dash)
+        lay.addLayout(row)
+
+        def refresh() -> None:
+            key = os.environ.get("ASSEMBLYAI_API_KEY", "").strip()
+            if not key:
+                info.setText("Live hearing: no AssemblyAI key yet. Make a free account (no card), copy its API key, "
+                             "paste it above.")
+                return
+            info.setText("Live hearing — " + describe(LiveUsage(DATA / "live_usage.json").report(key)))
+        refresh()
+        self._refreshers.append(refresh)
 
     def _apply_secret(self, name: str, value: str) -> None:
         """Update the in-memory provider key (config.yaml references it as ${NAME})."""

@@ -1,7 +1,7 @@
 """Where the time of one spoken request goes, from the moment the user stops talking to Owen's first sound.
 
 One line per request in owen.log, e.g.
-  timing: wait 1.2 s, laptop text 0.0 s, cloud ears 1.9 s, brain 1.7 s, voice 0.6 s = 5.4 s after you stopped (spoke 18.3 s)
+  timing: wait 1.2 s, laptop text 0.0 s, hearing 1.9 s, brain 1.7 s, voice 0.6 s = 5.4 s after you stopped (spoke 18.3 s)
 Steps that ran during the pause (before the previous step ended) count as 0 s: they cost no waiting."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 
-STEPS = (("recorded", "wait"), ("laptop", "laptop text"), ("ears", "cloud ears"), ("heard", "check"),
+STEPS = (("recorded", "wait"), ("laptop", "laptop text"), ("ears", "hearing"), ("heard", "check"),
          ("answer", "brain"), ("voice", "voice"))
 FRAME = 160                                         # 10 ms at 16 kHz
 

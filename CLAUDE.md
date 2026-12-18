@@ -65,7 +65,8 @@ Don't upgrade pip. Don't read or print `.env`. Stop only processes you started.
   `work_in_parallel` = helpers (sub-workers) at the same time, started only while free memory allows; each task has its own
   tab in Owen's browser (`browser.OWNER`). `design.py` = `make_design` (SVG by the smart model -> Photopea, self-checked).
 - Live tests: check free memory first (the laptop has 16 GB and little free); close every window and tab a test opened.
-- Voice: `stt.py` local Whisper (instant fixed commands, wake) → `ears.py` cloud model hears the audio + situation; `aec.py` lets the
+- Voice: `live.py` AssemblyAI streaming is the main listener (words while the user talks; credit counted per key in `live_usage.py`);
+  `stt.py` local Whisper (instant fixed commands, wake, the spoken "yes") → `ears.py` cloud model hears the audio only when live fails; `aec.py` lets the
   user interrupt; `loopback.py` takes music/videos playing here out of the mic; no heavy imports (scipy) on the way to the first word; `tts.py` speaks sentence by sentence. Ctrl+Alt+O stops speech or the current task.
 - The user: `memory/profile.py` reads `PROFILE.md` (private: git-ignored, never in the build). Spoken fixed lines live in `core/phrases.py`,
   several wordings each; `skills/_mouse.py` puts the mouse aside after a click.

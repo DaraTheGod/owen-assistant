@@ -56,6 +56,12 @@ def no_real_players(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_live_hearing(monkeypatch):
+    """Tests never stream the microphone to the live speech service (a test that needs it passes a fake)."""
+    monkeypatch.delenv("ASSEMBLYAI_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_real_windows(monkeypatch):
     """Tests never find, focus or type into the user's real windows (a test once searched in their YouTube).
     A test that needs a window patches these itself."""

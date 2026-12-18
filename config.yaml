@@ -62,7 +62,8 @@ voice:
   attentive_seconds: 90             # after a chat, command-like speech works without "Owen" this long
   input_device: null      # null = Windows default microphone (or a device name/number)
   output_device: null     # null = Windows default speakers
-  cloud_ears: true        # send your recorded command to the 'ears' model for better understanding; false = laptop only
+  live_ears: true         # hear you live with AssemblyAI (words while you talk; needs ASSEMBLYAI_API_KEY in .env)
+  cloud_ears: true        # backup: send the recording to the 'ears' model when live hearing fails; false = laptop only
   barge_in: true          # talk over Owen to stop him
   remove_own_sound: true  # take music and videos playing on this laptop out of the microphone, so you are heard over them
   pause_media: true       # pause music and videos while you talk to Owen, and go on afterwards

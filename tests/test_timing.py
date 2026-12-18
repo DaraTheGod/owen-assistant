@@ -24,10 +24,10 @@ def test_the_line_names_each_step_and_the_total() -> None:
     spans = dict(t.spans())
     assert spans["wait"] == 1.2 or abs(spans["wait"] - 1.2) < 1e-9
     assert spans["laptop text"] == 0.0
-    assert abs(spans["cloud ears"] - 1.9) < 1e-9
+    assert abs(spans["hearing"] - 1.9) < 1e-9
     assert abs(t.total() - 5.4) < 1e-9
     line = t.line()
-    assert line.startswith("timing: wait 1.2 s, laptop text 0.0 s, cloud ears 1.9 s, brain 1.7 s, voice 0.6 s")
+    assert line.startswith("timing: wait 1.2 s, laptop text 0.0 s, hearing 1.9 s, brain 1.7 s, voice 0.6 s")
     assert "= 5.4 s after you stopped (spoke 18.3 s)" in line
     assert "check" not in line       # a step that took no time is left out
 

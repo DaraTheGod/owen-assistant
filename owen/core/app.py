@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import threading
 import time
@@ -534,16 +535,60 @@ class Owen:
 
     async def listen(self, start_timeout: float, state: State = State.LISTENING) -> str:
         """Record one utterance and transcribe it. Returns '' if nothing usable was said."""
-        v = self.vcfg
         self.bus.set(state)
         self._early = None
         self._marks = {}
         ahead = state == State.LISTENING
         from owen.voice.pieces import Pieces
         show = getattr(self.bus, "words", None) if ahead else None
-        pieces = self._pieces = Pieces(self._write_down, self._hear_piece if ahead else None, show)
+        live = self._live = self._open_live(show) if ahead else None
+        # With live hearing the service writes the caption word by word; the cloud ears are only its backup.
+        pieces = self._pieces = Pieces(self._write_down, self._hear_piece if ahead and not live else None,
+                                       None if live else show)
         if show:
             show("")
+        try:
+            return await self._listen(state, start_timeout, pieces, live)
+        finally:
+            self._live = None
+            if live:
+                live.stop()                     # the service bills while the connection is open
+
+    def _open_live(self, show: Callable[[str], None] | None) -> Any:
+        """Start hearing this request live (None when it is off, has no key, or Owen has no loop)."""
+        from owen.voice import live as livemod
+        loop = getattr(self, "loop", None)
+        if not self.vcfg.get("live_ears", True) or not loop or not livemod.available():
+            return None
+        try:
+            from owen.voice.live_usage import LiveUsage
+            key = os.environ[livemod.KEY].strip()
+            usage = LiveUsage(DATA / "live_usage.json")
+            if usage.refused_lately(key):            # out of credit / wrong key: don't wait on it every time
+                return None
+            name = self.cfg.get("assistant", {}).get("name", "Owen")
+            live = livemod.Live(loop, key, on_text=show,
+                                terms=livemod.keyterms(self.vcfg.get("stt_vocabulary"), name),
+                                on_billed=lambda s: usage.add(key, s),
+                                on_problem=lambda text: self._live_problem(usage, key, text))
+            live.start()
+            return live
+        except Exception:  # noqa: BLE001 - hearing must never break
+            log.exception("live hearing")
+            return None
+
+    def _live_problem(self, usage: Any, key: str, text: str) -> None:
+        """The live service refused the key (or accepts it again): remember it, and tell the user once."""
+        had = usage.report(key).get("problem")
+        usage.problem(key, text)
+        if text and not had:
+            log.warning("live hearing: %s", text)
+            self.bus.notify(f"{text}. Make a new AssemblyAI account or add credit, then paste the key in the "
+                            "Control Center (Keys). Until then I hear you with the cloud ears.")
+
+    async def _listen(self, state: State, start_timeout: float, pieces: Any, live: Any) -> str:
+        v = self.vcfg
+        ahead = state == State.LISTENING
         audio = await asyncio.to_thread(
             self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 60),
             start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.01),
@@ -559,6 +604,11 @@ class Owen:
             turn = self._turn = Turn(spoke_s=len(audio) / 16000 - quiet, stopped=recorded - quiet)
             turn.mark("recorded", recorded)
             self.bus.set(State.THINKING)
+            if not getattr(self.stt, "ready", True) and live:          # just started: the live ears are enough
+                text = await live.settle()
+                if text:
+                    turn.mark("ears")
+                    return self._drop_echo(text)
             if not getattr(self.stt, "ready", True) and v.get("cloud_ears", True):     # just started: the other ear is enough
                 from owen.voice.ears import hear
                 text = await hear(self.llm, audio, self._situation())
@@ -688,9 +738,19 @@ class Owen:
         """Whisper's text, improved by the model that hears the recording and knows the situation. With `pieces`,
         the cloud already heard each piece while the user was talking: only its answers are put together."""
         from owen.voice.interrupt import is_stop
-        if not text or self._is_simple(text) or is_stop(text) or not self.vcfg.get("cloud_ears", True):
+        live = getattr(self, "_live", None)
+        if text and (self._is_simple(text) or is_stop(text)):
             return text
-        if pieces is not None and any(job is not None for job in pieces.cloud):
+        better = None
+        if live is not None:
+            better = await live.settle() or None
+            if better is not None and hasattr(self, "_marks"):
+                self._marks["ears"] = time.monotonic()
+        if better is not None:
+            pass
+        elif not text or not self.vcfg.get("cloud_ears", True):
+            return text
+        elif pieces is not None and any(job is not None for job in pieces.cloud):
             better = await pieces.better(len(pieces.texts))
         else:
             from owen.voice.ears import hear
@@ -729,8 +789,12 @@ class Owen:
     def _record(self, **kw):  # noqa: ANN202 - returns ndarray | None
         from owen.voice.stt import record_utterance
         self._recording = True
+        mic = self.mic
+        if live := getattr(self, "_live", None):       # the live service hears every frame too
+            from owen.voice.live import Tap
+            mic = Tap(mic, live.feed)
         try:
-            return record_utterance(self.mic, on_level=self.bus.level, **kw)
+            return record_utterance(mic, on_level=self.bus.level, **kw)
         finally:
             self._recording = False
 

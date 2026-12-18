@@ -31,7 +31,7 @@ from owen.skills._one_reader import one_reader
 
 log = logging.getLogger(__name__)
 
-MAX_ROUNDS = 25
+MAX_ROUNDS = 40                                   # a drawing takes 30 or more
 MAX_SECONDS = 300
 MAX_CONTROLS = 130
 READ_PART = 15000         # characters of a page the model gets at a time
@@ -360,10 +360,13 @@ class Hands:
         _input.move_to(x, y)
         return ""
 
-    def drag(self, view: View, start: tuple[int, int], end: tuple[int, int]) -> str:
+    def drag(self, view: View, start: tuple[int, int], end: tuple[int, int], hold: str = "") -> str:
+        return self.stroke(view, [start, end], hold)
+
+    def stroke(self, view: View, points: list[tuple[int, int]], hold: str = "") -> str:
         if err := self._ready(view):
             return err
-        return "" if _input.drag(*start, *end) else "Windows blocked the mouse"
+        return "" if _input.drag_path(points, hold) else "Windows blocked the mouse"
 
     def window(self, view: View, action: str) -> str:
         self.check_user()
@@ -435,6 +438,8 @@ _EFFECT = {"type": "string", "enum": ["none", "sends", "deletes", "buys", "posts
            "description": "What this action itself causes outside the screen. 'sends' = a message or email "
                           "goes out, 'posts' = publishes, 'account' = changes login/security/subscription. "
                           "Opening, searching, selecting, typing a draft = none."}
+_HOLD = {"type": "string", "enum": ["shift", "ctrl", "alt"],
+         "description": "A key held down meanwhile (shift: round circles, square squares, straight lines)"}
 _SAY = {"type": "string", "description": "Required when effect is not none: exactly what will happen, in plain "
                                          "English for the user to approve, e.g. \"Send 'on my way' to Mom on Telegram\""}
 
@@ -457,9 +462,15 @@ ACTIONS = [
         ["direction"]),
     _fn("hover", "Move the mouse over something without clicking (shows hidden buttons, player controls, tooltips, "
                  "submenus).", {"n": _N, **_XY}),
-    _fn("drag", "Press on one place, move to another, release: sliders, seek bars, moving or selecting things.",
+    _fn("drag", "Press on one place, move to another, release: sliders, seek bars, moving or selecting things, and "
+                "shapes and straight lines in drawing apps (from one corner of the shape to the other).",
         {"n": _N, **_XY, "to_n": {"type": "integer"}, "to_x": {"type": "integer"}, "to_y": {"type": "integer"},
-         "effect": _EFFECT, "approval_text": _SAY}, ["effect"]),
+         "hold": _HOLD, "effect": _EFFECT, "approval_text": _SAY}, ["effect"]),
+    _fn("draw", "Hold the left button and move through the points in order, then let go: free-hand lines and curves "
+                "(a smile, a wave, a letter, an outline). Give enough points for a smooth curve.",
+        {"points": {"type": "array", "description": "2 to 80 points [x, y] in the picture, in drawing order",
+                    "items": {"type": "array", "items": {"type": "number"}}},
+         "hold": _HOLD, "effect": _EFFECT}, ["points", "effect"]),
     _fn("window", "Change the window in front itself. (Full screen is a key or button of the app, not this.)",
         {"action": {"type": "string", "enum": ["maximize", "minimize", "restore", "close"]}}, ["action"]),
     _fn("open_app", "Open an app, or bring it to the front if it is already open.", {"name": {"type": "string"}}, ["name"]),
@@ -502,6 +513,14 @@ position and text in any language. Then call the next action. After it you get a
   more results to open), go there and read_page again until you have what the goal needs. If read_page gives little,
   scroll and read again.
 - You may call several actions at once only when the later ones don't depend on seeing the result.
+- Drawing or designing: first plan every part with its place on the canvas, so parts meet where they should (a roof's
+  bottom edge on the top of the walls). Then one part per round: choose the tool, colour and size, then drag (shapes and
+  straight lines, corner to corner; hold shift for a round circle) or draw (free-hand, curves, many points), on the
+  canvas only. A new shape usually stays selected (handles around it) and the next colour you pick recolours it: press
+  enter, or click an empty spot of the canvas with the selection tool, to set it down first. To colour an area (leaves,
+  a trunk, a sun), never hatch it with many thin strokes: draw a closed outline or shape, then choose the fill tool and
+  colour and click inside it (or give the shape a solid fill). For thick lines pick a bigger size first. Text: the
+  text tool, click where it goes, type, then click outside it to set it down. Look at every result; undo with ctrl+z.
 - A play button is a switch: pressing it, or another play button, again STOPS the music. The SOUND line tells what is
   really playing; the picture may lag behind. When the right thing plays, finish; don't press play again.
 - Before you click, be sure the control does what this step needs: read its name and its place (a button in a song's row is
@@ -625,7 +644,9 @@ class Operator:
                 return end
             if acted:
                 await asyncio.to_thread(self.settle)
-        return "That took too long, so I stopped. " + (f"Last thing I did: {self.did[-1]}." if self.did else "")
+        if time.monotonic() - start > MAX_SECONDS:
+            return "That took too long, so I stopped. " + (f"Last thing I did: {self.did[-1]}." if self.did else "")
+        return f"I couldn't finish yet after {MAX_ROUNDS} steps. " + (f"Last thing I did: {self.did[-1]}." if self.did else "")
 
     def _fingerprint(self) -> tuple:
         v = self.view
@@ -670,7 +691,8 @@ class Operator:
     async def _act(self, name: str, a: dict) -> str:
         try:
             handler = {"click": self._click, "type_text": self._type, "press_keys": self._press,
-                       "read_page": self._read_page, "hover": self._hover, "drag": self._drag, "window": self._window,
+                       "read_page": self._read_page, "hover": self._hover, "drag": self._drag, "draw": self._draw,
+                       "window": self._window,
                        "scroll": self._scroll, "open_app": self._open, "open_website": self._open,
                        "wait": self._wait}.get(name)
             if handler is None:
@@ -860,8 +882,31 @@ class Operator:
             spot, cover = await asyncio.to_thread(self.hands.reach, self.view, p, None)
             if spot is None:
                 return f"Error: covered by {cover!r}, a window of another program."
-        err = await asyncio.to_thread(self.hands.drag, self.view, start, end)
+        err = await asyncio.to_thread(self.hands.drag, self.view, start, end, str(a.get("hold") or ""))
         return f"Error: {err}." if err else self._done("dragged" + what[4:])
+
+    async def _draw(self, a: dict) -> str:
+        raw = a.get("points")
+        if not isinstance(raw, list) or not 2 <= len(raw) <= 80:
+            return "Error: points must be a list of 2 to 80 [x, y] pairs."
+        w, h = self.view.size
+        pts = []
+        for p in raw:
+            try:
+                px, py = float(p[0]), float(p[1])
+            except (TypeError, ValueError, IndexError, KeyError):
+                return "Error: every point is [x, y] with numbers."
+            if not (0 <= px <= w and 0 <= py <= h):
+                return f"Error: the point [{px:g}, {py:g}] is outside the picture."
+            pts.append(self.view.to_screen(px, py))
+        if not await self._allowed(a, f"Draw in {self.view.title[:50]}", False):
+            return "DECLINED by the user."
+        for p in (pts[0], pts[len(pts) // 2], pts[-1]):
+            spot, cover = await asyncio.to_thread(self.hands.reach, self.view, p, None)
+            if spot is None:
+                return f"Error: covered by {cover!r}, a window of another program."
+        err = await asyncio.to_thread(self.hands.stroke, self.view, pts, str(a.get("hold") or ""))
+        return f"Error: {err}." if err else self._done(f"drew a stroke through {len(pts)} points")
 
     async def _window(self, a: dict) -> str:
         action = str(a.get("action") or "")

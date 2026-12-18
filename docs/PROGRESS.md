@@ -118,6 +118,19 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
   full screen, minimize, restore all as asked; a GitHub tab behind another tab closed alone; closing the browser left the YouTube app
   playing. Tests: `tests/test_windows.py`.
 
+## Long tasks: drawing in Paint (2026-12-18)
+- Run live with the real models and typed speech (`live/draw.py` in the scratchpad), one request each, Paint closed after without saving.
+- **Found:** free-hand strokes never reached Paint. The mouse was only *put* at each point, and brushes ignore that: a zigzag became one
+  straight line and a circle a dot. `_input.drag_path` now sends real mouse moves; drags (sliders, shapes) use it too.
+- **New action** `draw` (hold the button through up to 80 points: curves, smiles, letters) and `hold` (shift / ctrl / alt) for `drag`
+  (round circles, straight lines). Operator rounds 25 -> 40; when the rounds run out it says "couldn't finish yet" and the task harness goes on.
+- **Drawing rules** in the operator prompt, general for drawing apps: plan where parts meet, one part per round and look, set a new shape
+  down before picking another colour (it recolours the selected one), colour areas with fill or filled shapes instead of hatching,
+  commit text by clicking outside.
+- Results: house 1 (before) walls red and roof wrong; house 2 right (black walls, red roof on top, brown door, sun in the corner; one stray
+  line) in 151 s, $0.02; smiley in 297 s, $0.05 (blocky right eye); tree 1 hatched with thin lines; tree 2 (after the fill rule) solid
+  green crown, brown trunk, "Spring" in big letters, 217 s, $0.04. The task harness took over each time the operator ran out of rounds.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.

@@ -44,8 +44,12 @@ class FakeHands:
         self.log.append(("hover", x, y))
         return ""
 
-    def drag(self, view, start, end):
-        self.log.append(("drag", start, end))
+    def drag(self, view, start, end, hold=""):
+        self.log.append(("drag", start, end) + ((hold,) if hold else ()))
+        return ""
+
+    def stroke(self, view, points, hold=""):
+        self.log.append(("stroke", tuple(points), hold))
         return ""
 
     def window(self, view, action):
@@ -290,6 +294,20 @@ async def test_hover_drag_window_and_back():
     await o.run()
     assert hands.log == [("hover", 300, 70), ("drag", (300, 70), (390, 70)), ("press", "alt", "left"), ("window", "maximize")]
     assert o.did[-1] == "maximized the window"
+
+
+async def test_drawing_shapes_and_free_hand():
+    """A circle with shift held, then a smile through several points; a point off the picture is refused."""
+    hands = FakeHands()
+    llm = FakeLLM(call("drag", {"x": 10, "y": 10, "to_x": 50, "to_y": 50, "hold": "shift", "effect": "none"}),
+                  call("draw", {"points": [[20, 40], [30, 45], [40, 40]], "effect": "none"}),
+                  call("draw", {"points": [[20, 40], [9999, 45]], "effect": "none"}), finish())
+    o = op(llm, Screen(*[view(title=str(i)) for i in range(6)]), hands)
+    await o.run()
+    drag, stroke = hands.log[0], hands.log[1]
+    assert drag[0] == "drag" and drag[-1] == "shift"
+    assert stroke[0] == "stroke" and len(stroke[1]) == 3 and stroke[2] == ""
+    assert len(hands.log) == 2 and "drew a stroke through 3 points" in o.did
 
 
 async def test_covered_controls_are_used_without_the_mouse():

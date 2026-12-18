@@ -288,6 +288,14 @@ def _mouse(flags: int, data: int = 0) -> INPUT:
     return INPUT(INPUT_MOUSE, _U(mi=MOUSEINPUT(0, 0, data & 0xFFFFFFFF, flags, 0, 0)))
 
 
+def _mouse_to(x: float, y: float) -> INPUT:
+    """A real mouse move to a screen point (absolute over all screens)."""
+    m = ctypes.windll.user32.GetSystemMetrics
+    left, top, w, h = m(76), m(77), max(2, m(78)), max(2, m(79))
+    nx, ny = round((x - left) * 65535 / (w - 1)), round((y - top) * 65535 / (h - 1))
+    return INPUT(INPUT_MOUSE, _U(mi=MOUSEINPUT(nx, ny, 0, 0x0001 | 0x8000 | 0x4000, 0, 0)))   # MOVE | ABSOLUTE | VIRTUALDESK
+
+
 def _vk(name_or_vk: str | int) -> int:
     if isinstance(name_or_vk, int):
         return name_or_vk
@@ -388,22 +396,39 @@ def click_at(x: int, y: int, double: bool = False, right: bool = False) -> bool:
         return ok
 
 
-def drag(x1: int, y1: int, x2: int, y2: int) -> bool:
+def drag(x1: int, y1: int, x2: int, y2: int, hold: str = "") -> bool:
     """Press at one point, glide to the other, release (sliders, moving and selecting things)."""
+    return drag_path([(x1, y1), (x2, y2)], hold)
+
+
+HOLD_KEYS = {"shift": 0x10, "ctrl": 0x11, "alt": 0x12}
+
+
+def drag_path(points: list[tuple[float, float]], hold: str = "") -> bool:
+    """Press at the first point, glide through the others in order, release: also free-hand lines and curves.
+    `hold` (shift / ctrl / alt) is held down meanwhile: in most drawing apps shift makes circles round and lines straight."""
     global last_put
     u = ctypes.windll.user32
+    key = HOLD_KEYS.get(hold.lower().strip()) if hold else None
     with mouse_lock:
-        u.SetCursorPos(int(x1), int(y1))
+        x0, y0 = points[0]
+        u.SetCursorPos(int(x0), int(y0))
         time.sleep(0.1)
+        if key:
+            u.keybd_event(key, 0, 0, 0)
         ok = _send(_mouse(MOUSEEVENTF_LEFTDOWN))
         try:
-            for i in range(1, 21):
-                time.sleep(0.015)
-                u.SetCursorPos(int(x1 + (x2 - x1) * i / 20), int(y1 + (y2 - y1) * i / 20))
+            for (xa, ya), (xb, yb) in zip(points, points[1:]):
+                steps = max(4, min(40, int(((xb - xa) ** 2 + (yb - ya) ** 2) ** 0.5 / 8)))   # every ~8 px: no gaps
+                for i in range(1, steps + 1):
+                    time.sleep(0.008)       # real mouse moves: brushes ignore a cursor that is only put somewhere
+                    _send(_mouse_to(xa + (xb - xa) * i / steps, ya + (yb - ya) * i / steps))
             time.sleep(0.1)
         finally:
             ok = _send(_mouse(MOUSEEVENTF_LEFTUP)) and ok
-            last_put = int(x2), int(y2)
+            if key:
+                u.keybd_event(key, 0, 2, 0)
+            last_put = int(points[-1][0]), int(points[-1][1])
         return ok
 
 

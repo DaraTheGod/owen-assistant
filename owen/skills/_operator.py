@@ -577,6 +577,16 @@ _SECRET = re.compile(r"\b(password|passcode|pin code|cvv|cvc|card number|securit
 # Where Enter sends something to other people, unless it is the search field.
 _MESSAGING = re.compile(r"telegram|whatsapp|messenger|discord|slack|teams|signal|viber|skype|instagram|"
                         r"outlook|gmail|\bmail\b|\bchat\b", re.I)
+# A colour code or a number with a unit: typed into a design or settings box, never a message.
+_HEX = re.compile(r"#?(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})", re.I)
+_NUMBER = re.compile(r"-?\d+(?:[.,]\d+)?\s*(?:px|pt|%|cm|mm|in|em|°)?", re.I)
+
+
+def _is_value(text: str) -> bool:
+    """'FFF6E5', '#fff', 'FFFFFF', '1080px', '72%' - but not words that happen to be hex letters ('add', 'decade')."""
+    if _NUMBER.fullmatch(text):
+        return True
+    return bool(_HEX.fullmatch(text)) and (text.startswith("#") or any(c.isdigit() for c in text) or text.isupper())
 _LOCAL_WORK = {"explorer.exe", "excel.exe", "winword.exe", "powerpnt.exe", "notepad.exe", "mspaint.exe", "calculatorapp.exe"}
 _COMMAND_LINES = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe",
                   "regedit.exe", "mmc.exe"}
@@ -742,6 +752,13 @@ class Operator:
             return False
         return field_kind == "message" or bool(_MESSAGING.search(f"{self.view.title} {self.view.process}"))
 
+    def _may_send(self, field_kind: str, text: str) -> bool:
+        """Could Enter after this text send it to someone? Anything in an unknown field might be a message ("ok");
+        a bare value (a colour FFF6E5, a size 1080px, 72%) can't be."""
+        if field_kind in ("search", "document"):
+            return False
+        return self._sends(field_kind) or not _is_value(text.strip())
+
     async def _allowed(self, a: dict, what: str, commits: bool, text: str = "") -> bool:
         """Ask the user before anything that has an effect outside the screen."""
         effect = str(a.get("effect") or "none")
@@ -835,7 +852,7 @@ class Operator:
         clear = bool(a["clear"]) if a.get("clear") is not None else kind == "search"
         if err := await asyncio.to_thread(self.hands.type, self.view, text, clear):
             return f"Error: {err}."
-        self.draft = "" if submit or kind == "search" else text
+        self.draft = text if not submit and self._may_send(kind, text) else ""
         if submit:                                # never submit something else than what was meant
             await asyncio.sleep(0.15)
             after = await asyncio.to_thread(self.hands.focused)

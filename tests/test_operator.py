@@ -175,6 +175,21 @@ async def test_enter_after_a_draft_in_a_chat_app_needs_yes():
     assert len(asked) == 1 and "hi" in asked[0] and hands.log[-1] == ("press", "enter")
 
 
+@pytest.mark.parametrize("field, text, asks", [
+    ("other", "FFF6E5", False),                  # a colour in a design app
+    ("other", "1080 px", False), ("other", "72%", False),
+    ("document", "A whole line of the poster text", False),
+    ("other", "see you at five then", True),     # anything else in an unknown field might be a message
+    ("other", "ok", True), ("other", "cafe", True), ("other", "add", True), ("other", "decade", True),
+    ("other", "#fff", False), ("message", "123", True)])
+async def test_enter_after_a_value_is_not_a_send(field, text, asks):
+    hands, asked = FakeHands(edit()), []
+    llm = FakeLLM(call("type_text", {"n": 1, "text": text, "field": field, "effect": "none"}),
+                  call("press_keys", {"keys": "enter", "effect": "none"}), finish())
+    await op(llm, Screen(view(edit("#:"), title="Photopea - Google Chrome", process="chrome.exe")), hands, asked=asked).run()
+    assert bool(asked) == asks and hands.log[-1] == ("press", "enter")
+
+
 async def test_commit_buttons_need_yes_but_long_titles_do_not():
     send, video = Control(BUTTON, "Send", (100, 50, 140, 70)), \
         Control(50005, "How to delete a git branch the right way", (100, 90, 300, 110))

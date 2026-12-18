@@ -186,6 +186,15 @@ Fixed from these:
 - `stt.STT._hear`: on a CUDA/out-of-memory error it goes on with the CPU model and tries the GPU again after 10 min.
   `app.run_voice`: an error while waiting to be called is logged and listening starts again (gives up after 8 in 10 min).
 
+## Neobrutalism poster in Photopea, live (2026-12-18)
+- The plan understood the style (cream/bright flat colours, thick black borders, hard offset shadows, bold type).
+- Run 1 stopped at once: Enter after typing a colour code (FFF6E5) was treated as sending a message. Now a typed text
+  counts as a draft only if it could be a message: a bare value (hex colour with a digit/#/capitals, number + unit) can't.
+- Run 2: 368 s, $0.059, weak: yellow background, white OWEN/COFFEE with drop shadows, a stray black square, no thick
+  borders. The operator got "stuck" 6 times (each a fresh computer_task), pressed ctrl+j (Chrome opened Download history,
+  then 30 clicks were labelled with it), and asked to delete a layer (the test says no). Nothing was downloaded.
+- The cheap control model is not precise enough for a real design by clicking alone.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.

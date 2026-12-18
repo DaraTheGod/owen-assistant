@@ -147,6 +147,13 @@ Fixed from these:
 - `open_file` understands "Desktop\X" like the file tools. The operator places windows itself (`window` left/right/corners) and is
   told never to drag a title bar or tab. Task cleanup only looks at app windows (it was "closing" 15 popups of Notepad).
 
+## Every install replaces the old one (2026-12-18)
+- `packaging/owen.iss`: fixed `AppId=Owen` (the same as before), `PrepareToInstall` stops every running Owen first (`Owen.exe`, and a
+  project-folder copy via `packaging/stop_owen.ps1`: python running a main.py next to owen\core\app.py), `[InstallDelete]` removes the old
+  program files (`_internal`, `Owen.exe`) and the old "Jarvis" start-up/desktop shortcuts. config.yaml, .env and data\ stay.
+- Built and installed (silent) on the laptop: new exe, a planted leftover file gone, Jarvis.lnk gone, Owen.lnk kept, config/.env/25 data
+  files kept. Installed Owen started, greeted in 1 s, Whisper on the GPU, no errors. Installer 158 MB, 0 private files.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
@@ -159,7 +166,7 @@ Fixed from these:
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **18fc96d**. Local, not pushed: 3a9eb47, 645ac02, 9528bc5, 14bc3b5, 60fbbea, d99a695, 186cd60, 8ec5f51 and the "person to talk to" commit.
+- Pushed up to: **fd16615** (2026-12-18). Local, not pushed: the installer commit after it.
 
 ## Known issues / notes
 - Music and videos: `voice/over_media.py` looks for the name every 0.7 s while a player is on (local Whisper with "Owen" as hint),

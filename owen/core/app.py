@@ -16,6 +16,7 @@ from owen.core.request import CURRENT, Request, in_background
 from owen.core.safety import is_yes
 from owen.core.state import State, StateBus
 from owen.core.tasks import TaskManager, TaskScheduler
+from owen.core.timing import Turn, trailing_quiet
 from owen.llm.agent import Agent, front_window
 from owen.llm.client import LLMClient, text_of
 from owen.llm.router import Router
@@ -231,6 +232,8 @@ class Owen:
         self.events.subscribe("open_settings", self._on_open_settings)
         self._speech = asyncio.Lock()
         self._early: Any = None              # (samples, text, better text in the making) from the last pause
+        self._turn: Turn | None = None       # where the time of the current spoken request goes
+        self._marks: dict[str, float] = {}   # step -> when, for steps done during the pause
         self._recording = False
         self._barge = None                   # echo canceller; keeps what it learned about the room
         self.interrupted = False             # the user talked over the last thing Owen said
@@ -442,9 +445,17 @@ class Owen:
             self.interrupted = False
             barge = self._watch_for_user(state, text)
             self.mic.muted.set()             # don't take our own voice for a command
+            started_before = self.tts.on_start
+
+            def started(*a: Any) -> None:   # on the sound thread: the first sound of this reply
+                self._timed("voice")
+                if started_before:
+                    started_before(*a)
+            self.tts.on_start = started
             try:
                 await self.tts.speak(text)
             finally:
+                self.tts.on_start = started_before
                 if not self.interrupted:     # room echo lingers briefly after playback; stay deaf a bit longer
                     await asyncio.sleep(float(self.vcfg.get("echo_tail_seconds", 0.45)))
                 self.last_said, self.last_said_at = text, time.monotonic()
@@ -503,16 +514,22 @@ class Owen:
         v = self.vcfg
         self.bus.set(state)
         self._early = None
+        self._marks = {}
         ahead = state == State.LISTENING
         audio = await asyncio.to_thread(
             self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 60),
             start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.01),
             give_way=self.attention.is_set if state == State.LISTENING else None,
             complete=lambda a: self._whole_command(a, ahead))
+        recorded = time.monotonic()
         self.bus.level(0.0)
         if audio is None:
             return ""
+        turn = None
         if state == State.LISTENING:
+            quiet = trailing_quiet(audio, self._end_level())
+            turn = self._turn = Turn(spoke_s=len(audio) / 16000 - quiet, stopped=recorded - quiet)
+            turn.mark("recorded", recorded)
             self.bus.set(State.THINKING)
             if not getattr(self.stt, "ready", True) and v.get("cloud_ears", True):     # just started: the other ear is enough
                 from owen.voice.ears import hear
@@ -522,10 +539,17 @@ class Owen:
         early = self._early
         if early and self._still_quiet(audio, early[0]):       # already worked out during the pause
             text, better = early[1], early[2]
+            if turn:
+                turn.mark("laptop", self._marks.get("laptop", recorded))
             if better is not None:
-                return self._drop_echo(await asyncio.wrap_future(better))
+                text = await asyncio.wrap_future(better)
+                if turn and "ears" in self._marks:
+                    turn.mark("ears", self._marks["ears"])
+                return self._drop_echo(text)
         else:
             text = await asyncio.to_thread(self.stt.transcribe, audio)
+            if turn:
+                turn.mark("laptop")
         # Don't rush: if the sentence stops on "and" / "the" / "um", the user is still thinking - keep listening.
         from owen.voice.stt import looks_unfinished
         for _ in range(int(v.get("max_continuations", 2))):
@@ -539,10 +563,34 @@ class Owen:
             import numpy as np
             audio = np.concatenate([audio, np.zeros(1600, dtype=audio.dtype), more])
             text = await asyncio.to_thread(self.stt.transcribe, audio)
+            if turn:
+                quiet = trailing_quiet(more, self._end_level())
+                turn.marks["stopped"] = time.monotonic() - quiet     # the wait starts after the last words
+                turn.spoke_s = len(audio) / 16000 - quiet
+                turn.mark("recorded")
+                turn.mark("laptop")
         self.bus.level(0.0)
         if state == State.CONFIRMING:        # a yes must come from the user's mouth, never from a model's guess
             return self._drop_echo(text)
-        return self._drop_echo(await self._understand(audio, text))
+        text = await self._understand(audio, text)
+        if turn and "ears" in self._marks:
+            turn.mark("ears", self._marks["ears"])
+        return self._drop_echo(text)
+
+    def _timed(self, step: str) -> None:
+        """The reply to the current request is heard now: log where its time went (once)."""
+        turn = getattr(self, "_turn", None)
+        if turn and not turn.done and "answer" in turn.marks:
+            turn.mark(step)
+            turn.done = True
+            log.info(turn.line())
+
+    def _end_level(self) -> float:
+        """Below this the recorder counts the sound as quiet (the same rule as record_utterance)."""
+        need = float(self.vcfg.get("min_speech_rms", 0.01))
+        if adapt := getattr(getattr(self, "mic", None), "threshold", None):
+            need = adapt(need)
+        return need * 0.6
 
     def _whole_command(self, audio, ahead: bool = False) -> bool | float:  # noqa: ANN001 - recording thread
         """Asked in a pause: is this already everything? True for a simple command ("scroll down"). A finished
@@ -553,6 +601,8 @@ class Owen:
             return False
         try:
             text = self.stt.transcribe(audio)
+            if (marks := getattr(self, "_marks", None)) is not None:
+                marks["laptop"] = time.monotonic()
             if self._is_simple(text) or is_stop(text) or (len(text.split()) <= 2 and is_yes(text)):
                 self._early = (len(audio), text, None)
                 return True
@@ -587,6 +637,8 @@ class Owen:
         from owen.voice.ears import hear
         better = await hear(self.llm, audio, self._situation(),
                             name=self.cfg.get("assistant", {}).get("name", "Owen"))
+        if hasattr(self, "_marks"):
+            self._marks["ears"] = time.monotonic()
         if better and better != text:
             log.info("ears: %r (laptop heard %r)", better, text)
         from owen.voice.ears import differs
@@ -961,6 +1013,7 @@ class Owen:
                 media_on = False
             if first:
                 text, first = first, ""
+                self._turn = None                # heard together with the wake word: not timed
                 self.bus.set(State.THINKING)
             else:
                 if media_on:
@@ -997,6 +1050,10 @@ class Owen:
                 timeout = v.get("follow_up_seconds", 8)
                 continue
             log.info("heard: %s", text)
+            turn = getattr(self, "_turn", None)
+            turn = turn if turn and not turn.done else None
+            if turn:
+                turn.mark("heard")
             rest = split_wake(text)
             if rest:
                 text = rest
@@ -1010,6 +1067,8 @@ class Owen:
             ear = asyncio.create_task(asyncio.to_thread(self._hear_stop, done)) if v.get("barge_in", True) else None
             try:
                 if not await self._finished_soon(req):
+                    if turn:
+                        turn.mark("answer")
                     self._to_background(req)
                     self._work = None
                     done.set()
@@ -1022,6 +1081,8 @@ class Owen:
                     deadline = time.monotonic() + timeout
                     continue
                 reply = await self._work
+                if turn:
+                    turn.mark("answer")
             except asyncio.CancelledError:
                 if not req.work.cancelled() or self.stopping.is_set():
                     raise
@@ -1038,6 +1099,7 @@ class Owen:
             if v.get("silent_actions", True) and quiet_ack(text, reply, req.tools, silent):
                 print(f"owen> {reply}  (chime only)")
                 log.info("owen (quiet): %s", reply)
+                self._timed("voice")             # the chime starts now
                 await asyncio.to_thread(beep, "done", v.get("output_device"))
                 again = await asyncio.to_thread(self.hush.back)      # a quick command: the music goes right on
                 self.bus.set(State.IDLE)

@@ -236,7 +236,13 @@ Fixed from these:
      retry there; the ad watcher must follow the window that really plays.
   4. "Summarize it again" went to ask_document ("The document doesn't contain…"): repeat the last answer instead.
   5. Several jobs in one sentence: say the list back briefly so a missing part shows at once.
-  6. Log the time of each step (quiet wait, ears, brain, first word): replies take 3-5 s after the user stops.
+  6. ~~Log the time of each step~~ done: `core/timing.py`, one `timing:` line per spoken request in owen.log
+     (wait, laptop text, cloud ears, brain, voice = total after you stopped). Steps done during the pause count 0 s.
+- Measured (synthetic speech, real cloud ears, 2026-12-18): whole recording 3 s -> 2.0 s, 20 s -> 1.3 s, 44 s -> 2.3 s;
+  streaming (only the last 4.7 s piece left, earlier pieces' text as context) -> 0.8 s, text joined correctly.
+  Whisper was not measured: the GPU (RTX 3050, 4 GB) had 2.2 GB free with the installed Owen on it.
+- Found: at each pause `_whole_command` re-transcribes the WHOLE recording and sends the whole recording to the cloud
+  ears again, so long requests get slower; streaming fixes this (next).
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
@@ -248,7 +254,7 @@ Fixed from these:
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **01685a3** (2026-12-18). Local, not pushed: the commits after it.
+- Pushed up to: **3cd5a3c** (2026-12-18). Local, not pushed: the commits after it.
 
 ## Known issues / notes
 - Music and videos: `voice/over_media.py` looks for the name every 0.7 s while a player is on (local Whisper with "Owen" as hint),

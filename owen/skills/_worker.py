@@ -215,6 +215,7 @@ class Worker:
                 self.tools.add(t)
         self.hands = Agent(self.llm, self.tools, _NoMemory(), context.get("cfg") or {},
                            confirm=context.get("confirm"), notify=self._progress)
+        self.hands.names_jobs = False         # only the conversation names its jobs aloud
         self.messages: list[dict] = []
         self.plan: list[dict] = []
         self.result = ""

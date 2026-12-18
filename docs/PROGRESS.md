@@ -234,11 +234,16 @@ Fixed from these:
      its own volume in Windows' per-app mixer while Owen talks, and puts it back 0.7 s after his last reply (not if
      the user changed that volume meanwhile). One COM thread of its own; `data/ducked.json` restores sound left low by
      an Owen that stopped mid-sentence. Config `duck_media`, `duck_level`. Checked on the real mixer: 1.0 -> 0.2 -> 1.0.
-  2. "My favorite song" unknown: ask once, then remember (it guessed a popular Cambodian song).
-  3. play_on_youtube: when typing in the YouTube app fails it silently falls back to Chrome; wait for the app and
-     retry there; the ad watcher must follow the window that really plays.
-  4. "Summarize it again" went to ask_document ("The document doesn't contain…"): repeat the last answer instead.
-  5. Several jobs in one sentence: say the list back briefly so a missing part shows at once.
+  2. ~~Favorite song~~ done (brief): "my favorite/usual X" comes from profile or memory; unknown -> ask one short
+     question, then do it and remember it; never pick for them.
+  3. ~~YouTube app~~ done: `_youtube.search` counted only a window title with the search words as success; the app keeps
+     "YouTube" as its title, so a working search looked failed and the song went to Chrome. Now new results on the
+     page count too, the app gets a second longer try, and leaving it for Chrome is said. `start` takes the result's
+     name when the app's title doesn't change (no 8 s wait). `_ads.video_window`: with several YouTube windows, the one
+     showing an ad.
+  4. ~~"Summarize it again"~~ done (brief): "again / repeat / summarize it again" = say it again, no tool.
+  5. ~~Several jobs~~ done: the brief asks for a few words naming the jobs alongside the tool calls; the agent speaks
+     them while the jobs run (main conversation only: `Agent.names_jobs`, off for helpers and routines).
   6. ~~Log the time of each step~~ done: `core/timing.py`, one `timing:` line per spoken request in owen.log
      (wait, laptop text, cloud ears, brain, voice = total after you stopped). Steps done during the pause count 0 s.
 - Measured (synthetic speech, real cloud ears, 2026-12-18): whole recording 3 s -> 2.0 s, 20 s -> 1.3 s, 44 s -> 2.3 s;

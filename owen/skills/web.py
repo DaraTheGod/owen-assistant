@@ -116,14 +116,18 @@ def play_on_youtube(query: str, new: bool = False) -> str:
     hwnd = 0 if new else (_youtube.window() or _youtube_app())
     if hwnd:
         _win.focus(hwnd)
-    if hwnd and _youtube.search(hwnd, query):
+    tab = bool(hwnd) and _win.is_browser_tab(_input.window_title(hwnd))
+    # The app may still be loading: give it a second, longer try before leaving it for a browser tab.
+    if hwnd and (_youtube.search(hwnd, query) or (not tab and _youtube.search(hwnd, query, seconds=12))):
         if title := _youtube.start(hwnd, vid or ""):
             return f"Playing {title}." + (" An ad comes first; I'll skip it as soon as it lets me." if _ads.showing(hwnd) else "")
         return f"Searching YouTube for {query}."
     url = f"https://www.youtube.com/watch?v={vid}" if vid else results
-    if not (hwnd and _win.is_browser_tab(_input.window_title(hwnd)) and navigate_window(hwnd, url)):
-        open_in_chrome(url)
-    return f"Playing {query} on YouTube." if vid else f"Here are YouTube results for {query}."
+    if tab and navigate_window(hwnd, url):
+        return f"Playing {query} on YouTube." if vid else f"Here are YouTube results for {query}."
+    open_in_chrome(url)
+    where = " in Chrome, because the YouTube app didn't take the search" if hwnd else ""
+    return (f"Playing {query} on YouTube{where}." if vid else f"Here are YouTube results for {query}{where}.")
 
 
 def _youtube_app(seconds: float = 12) -> int:

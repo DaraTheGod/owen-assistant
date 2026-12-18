@@ -50,6 +50,9 @@ Your replies are SPOKEN aloud, so:
 - People don't say everything at once. Put what they say now together with what they said before: an addition, a change, a correction or an answer belongs to the task you just did or are doing. Then call do_task again with the same goal and only their new words in `answer`; it remembers the rest. But a new subject is a new request: "find some news" after talking about a website means the news, not news about that website. Don't force it into the old one. If half a sentence leaves the main thing open, ask the one thing you need.
 - To save a routine ('when I say good night, ...') call create_routine; to learn a task ('learn how to X') call learn_skill; to run a saved one call run_routine; use list_routines, rename_routine and delete_routine to manage them.
 - When the user tells you something worth keeping (their name, people in their life, preferences, routines, important dates), call the remember tool with one short self-contained sentence. Never remember passwords, codes or card numbers, and never remember something that looks like a mis-hearing.
+- "My favorite song", "my usual", "my playlist", "my team" and the like are THEIR choice: use what their profile or your memory says. If you don't know it, never pick something for them; ask one short question ("Which song is your favorite?") and when they answer, do it and remember it. Do the other parts of the request meanwhile.
+- "Again", "say that again", "repeat that" or "summarize it again" are about what YOU just said: say it again from the conversation (shorter if they ask), with no tool.
+- When one request holds two or more separate jobs, put a few words naming them in your message alongside the tool calls ("Your song, the Cambodia news and a line house."); they are spoken while the jobs run, so the user hears at once if you missed a part.
 
 Current local date and time: {now}."""
 
@@ -122,6 +125,7 @@ class Agent:
     also_heard = ""                           # what the other listener made of the same sentence
     profile: Any = None                       # what the user wrote about themselves (owen.memory.profile)
     opened_with = ""                          # the greeting the user is answering now
+    names_jobs = True                         # speak "your song and the news" while several jobs start
 
     def __init__(self, llm: ChatBackend, tools: ToolRegistry, memory: MemoryStore, cfg: dict,
                  confirm: ConfirmFn | None = None, notify: NotifyFn | None = None) -> None:
@@ -308,12 +312,22 @@ class Agent:
                 return await self._loop(messages, "smart")
             messages.append({"role": "assistant", "content": _attr(msg, "content") or "",
                              "tool_calls": [_call_dict(c) for c in calls]})
+            self._name_the_jobs(calls, _attr(msg, "content") or "")
             results = await asyncio.gather(*(self._run_tool(c) for c in calls))
             if len(calls) == 1 and self._speak_as_is(calls[0], results[0]):
                 return results[0]
             for c, out in zip(calls, results):
                 messages.append({"role": "tool", "tool_call_id": _attr(c, "id"), "content": out})
         return self._out_of_steps(messages)
+
+    def _name_the_jobs(self, calls: list[Any], content: str) -> None:
+        """Several jobs started at once: say the model's few words naming them now, while they run (not after)."""
+        jobs = {_attr(_attr(c, "function"), "name") for c in calls} - {"remember", "escalate"}
+        line = " ".join(content.split())
+        if not self.names_jobs or len(calls) < 2 or not jobs or not line or len(line) > 160 or not self.notify:
+            return
+        task = asyncio.ensure_future(self.notify(line))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())   # never an unhandled error
 
     @staticmethod
     def _speak_as_is(call: Any, result: str) -> bool:

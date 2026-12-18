@@ -90,13 +90,20 @@ def close_banner(hwnd: int) -> bool:
 
 
 def video_window() -> int:
-    """The window with YouTube in it (a browser tab or the app), or 0."""
+    """The window with YouTube in it (a browser tab or the app), or 0. With more than one, the one showing an ad
+    (2026-12-18: the app and a Chrome tab were both open; the ad played in the one that wasn't watched)."""
     from owen.skills import _input, _win
     front = int(_input.target_window() or 0)
-    if front and "youtube" in _input.window_title(front).lower():
-        return front
-    found = _win.find_window("YouTube")
-    return found[0] if found else 0
+    wins = [front] if front and "youtube" in _input.window_title(front).lower() else []
+    wins += [h for h in _win.find_window("YouTube") if h not in wins]
+    if len(wins) > 1:
+        for h in wins:
+            try:
+                if showing(h):
+                    return h
+            except Exception:  # noqa: BLE001 - a window that is closing
+                continue
+    return wins[0] if wins else 0
 
 
 _guard: threading.Thread | None = None

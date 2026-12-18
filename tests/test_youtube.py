@@ -88,6 +88,71 @@ def test_without_a_search_box_the_video_is_opened_by_its_address(page, monkeypat
     assert opened == ["https://www.youtube.com/watch?v=bbbbbbbbbbb"]
 
 
+class AppPage(Page):
+    """The YouTube app: its window keeps the name 'YouTube' after a search and while a video plays
+    (2026-12-18: a search that worked was taken for a failure and the song was played in Chrome)."""
+    HOME = [("Some music video 3 minutes", "https://www.youtube.com/watch?v=hhhhhhhhhhh")]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.searched = False
+
+    def all(self, hwnd, prop, value):
+        if value == "video-title":
+            pairs = self.URLS if self.searched else self.HOME
+            return [El(self, "link", n, u) for n, u in pairs]
+        return super().all(hwnd, prop, value)
+
+    def press(self, el):
+        if el.kind == "button":
+            self.searched = True
+        return True                                  # the title stays "YouTube"
+
+
+def test_the_youtube_app_is_used_even_when_its_title_stays_the_same(page, monkeypatch):
+    app = AppPage()
+    monkeypatch.setattr(_youtube, "_all", app.all)
+    monkeypatch.setattr(_youtube, "_press", app.press)
+    monkeypatch.setattr(_youtube, "_value", app.value)
+    monkeypatch.setattr(_youtube._input, "window_title", lambda h: app.title)
+    clock = iter(range(0, 10000))
+    monkeypatch.setattr(_youtube.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(web, "http_get", lambda *a, **k: '"videoId":"bbbbbbbbbbb"')
+    opened = []
+    monkeypatch.setattr(web, "open_in_chrome", opened.append)
+    assert web.play_on_youtube("Jar of Love") == "Playing Jar of Love live."
+    assert opened == [] and app.text == "Jar of Love"
+
+
+def test_leaving_the_app_for_chrome_is_said(page, monkeypatch):
+    page.box = False
+    clock = iter(range(0, 10000, 5))
+    monkeypatch.setattr(_youtube.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(web._win, "is_browser_tab", lambda title: False)
+    monkeypatch.setattr(web, "http_get", lambda *a, **k: '"videoId":"bbbbbbbbbbb"')
+    monkeypatch.setattr(web, "open_in_chrome", lambda url: None)
+    assert "because the YouTube app didn't take the search" in web.play_on_youtube("Jar of Love")
+
+
+def test_a_result_name_is_cut_to_its_title():
+    assert _youtube.link_title("Jar of Love live by Someone 1,234 views 4 minutes") == "Jar of Love live"
+    assert _youtube.link_title("Jar of Love live 4 minutes") == "Jar of Love live"
+    assert _youtube.link_title("Hello") == "Hello"
+
+
+def test_the_ad_skipper_watches_the_window_with_the_ad(monkeypatch):
+    from owen.skills import _ads
+    monkeypatch.setattr(_ads, "showing", lambda h: h == 22)
+    import owen.skills._input as inp
+    import owen.skills._win as win
+    monkeypatch.setattr(inp, "target_window", lambda: 11)
+    monkeypatch.setattr(inp, "window_title", lambda h: "YouTube")
+    monkeypatch.setattr(win, "find_window", lambda name: [11, 22])
+    assert _ads.video_window() == 22                 # the app is in front, but the ad plays in the Chrome tab
+    monkeypatch.setattr(_ads, "showing", lambda h: False)
+    assert _ads.video_window() == 11
+
+
 def test_video_id():
     assert _youtube.video_id("https://www.youtube.com/watch?v=E8sQ9ubtuE8&list=RD") == "E8sQ9ubtuE8"
     assert _youtube.video_id("https://www.youtube.com/@someone") == "" == _youtube.video_id("")

@@ -14,6 +14,8 @@ def make_step_agent(context: dict, system_text: str) -> Any:
     from owen.llm.agent import Agent
 
     class StepAgent(Agent):
+        names_jobs = False                    # a routine's steps run quietly
+
         def _system(self) -> dict:
             return {"role": "system", "content": system_text}
 

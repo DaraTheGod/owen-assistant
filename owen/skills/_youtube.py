@@ -77,6 +77,10 @@ def search(hwnd: int, query: str, seconds: float = 8) -> bool:
     if box is None:
         return False
     try:
+        before = {v for v, _ in results(hwnd)}       # what the page showed before (the app's home, an old search)
+    except Exception:  # noqa: BLE001
+        before = set()
+    try:
         _value(box).SetValue(query)
         time.sleep(0.15)
         button = next(iter(_all(hwnd, CLASS_NAME, "ytSearchboxComponentSearchButton")), None)
@@ -85,8 +89,18 @@ def search(hwnd: int, query: str, seconds: float = 8) -> bool:
     except Exception as e:  # noqa: BLE001
         log.info("youtube search box: %s", type(e).__name__)
         return False
-    want = " ".join(query.split()).lower()        # the window is named after the search once the results are there
-    return bool(_wait(lambda: want in " ".join(_input.window_title(hwnd).split()).lower() and results(hwnd), seconds))
+    want = " ".join(query.split()).lower()
+
+    def shown() -> bool:
+        """A browser tab is named after the search once the results are there. The YouTube app may keep its own
+        name, so new results on the page count too (2026-12-18: a search that worked was taken for a failure, and
+        the song was played in Chrome instead)."""
+        found = results(hwnd)
+        if not found:
+            return False
+        named = want in " ".join(_input.window_title(hwnd).split()).lower()
+        return named or {v for v, _ in found} != before
+    return bool(_wait(shown, seconds))
 
 
 def start(hwnd: int, vid: str = "") -> str:
@@ -97,11 +111,27 @@ def start(hwnd: int, vid: str = "") -> str:
         return ""
     got = next(v for v, el in found if el is link)
     name = link.CurrentName or ""
+    before, t0 = _input.window_title(hwnd), time.monotonic()
     if not _press(link):
         return ""
-    title = _wait(lambda: _ads.player(hwnd) and _playing_title(hwnd, name), 8)
+
+    def playing() -> str:
+        if not _ads.player(hwnd):
+            return ""
+        if title := _playing_title(hwnd, name):
+            return title
+        if time.monotonic() - t0 > 2.5 and _input.window_title(hwnd) == before:
+            return link_title(name)               # the YouTube app keeps its own window name
+        return ""
+    title = _wait(playing, 8)
     log.info("youtube: started %s (%s)", got, "the one chosen" if got == vid or not vid else "the first result")
     return title or ""
+
+
+def link_title(link_name: str) -> str:
+    """'Jar of Love live by Someone 1,234 views 4 minutes' -> 'Jar of Love live' (a result's name says more)."""
+    head = re.split(r"\s+(?:by\s|\d[\d,.]*\s+(?:views?|seconds?|minutes?|hours?)\b)", link_name, maxsplit=1)[0]
+    return head.strip() or link_name.strip()
 
 
 def _playing_title(hwnd: int, link_name: str) -> str:

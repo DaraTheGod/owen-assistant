@@ -154,19 +154,25 @@ Fixed from these:
 - Built and installed (silent) on the laptop: new exe, a planted leftover file gone, Jarvis.lnk gone, Owen.lnk kept, config/.env/25 data
   files kept. Installed Owen started, greeted in 1 s, Whisper on the GPU, no errors. Installer 158 MB, 0 private files.
 
+## A task closes the tabs it opened (2026-12-18)
+- `_apps.browser_tabs()` (UIA tab items, keyed by window + runtime id) and `_apps.close_tab(key)` (the tab's own X).
+- `_worker.py`: before an opening step it notes the tabs in browser windows that were already open; new ones after it are the task's
+  (waits up to 2 s for web tools). At finish they are closed unless listed in `keep`; tabs in a window the task opened close with the window.
+  The step result tells the model which tabs it opened. Rule 9 now says windows *and* tabs; "save work before you finish" is gone.
+- Live, in my own Chrome window: the new tab was found and closed, the first tab stayed, the YouTube app was untouched. 550 tests pass.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
    - Goals to run next: a poster with Photopea (Photoshop is not installed; a first try ran out of rounds); Settings; Word editing.
      Close every window after each live test: the laptop has little free memory.
-   - Tabs opened in the user's own Chrome window are not closed after a task (only whole windows are).
    - MCP servers as extra tools: small stdio client (no new package), read-only tools free, the rest asks first. Ask the user which.
    - Music/video understanding and live screen text: ask the user first (cost, privacy).
 1. User tries real tasks in the installed build; fix from `data/owen.log` (lines starting `operator:`).
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **fd16615** (2026-12-18). Local, not pushed: the installer commit after it.
+- Pushed up to: **ef74f42** (2026-12-18). Local, not pushed: the tab-closing commit after it.
 
 ## Known issues / notes
 - Music and videos: `voice/over_media.py` looks for the name every 0.7 s while a player is on (local Whisper with "Owen" as hint),

@@ -49,9 +49,10 @@ HOW YOU WORK
    use only facts that are in there. Missing a fact? Look it up or leave it out. Complete and well laid out, no placeholders.
    Facts about the owner (a CV, a bio, a plan for them) come from about_me, never invented or made grander than they are.
 8. The owner says things bit by bit, like people do. Fill small gaps with good sense and say what you assumed. Ask (ask_user) only when a wrong guess would matter or only they can do it (a login, a private choice). One short question.
-9. Clean up after yourself: the laptop has little memory, so finish closes every window this task opened, except the ones
-   you list under `keep`. Keep only what the owner asked to see, hear or use: the document they wanted opened, the page, the music.
-   If they only wanted to know something or have a file made, keep nothing. Save work in an app before you finish.
+9. Clean up after yourself: the laptop has little memory, so finish closes every window and browser tab this task opened,
+   except the ones you list under `keep`. Keep only what the owner asked to see, hear or use: the document they wanted opened,
+   the page, the music, a note you wrote for them (unsaved work must stay open). If they only wanted to know something or have
+   a file made, keep nothing.
 10. When the end result is really there, call finish. If a part can't be done, finish with the rest and say plainly what is missing.
 
 RULES THAT NEVER BEND
@@ -79,8 +80,8 @@ FINISH = _schema("finish", "The task is over. Your work is then checked.", {
     "answer": {**_S, "description": "What you tell the owner, spoken: 1 to 4 short sentences. The result itself first (the "
                "answer, the file and where it is, what is open now), then anything that is missing"},
     "complete": {"type": "boolean", "description": "false when a part could not be done"},
-    "keep": {"type": "array", "items": _S, "description": "Titles (or a clear part) of windows this task opened that the owner "
-             "asked to see, hear or use. The others are closed. Empty when they only wanted an answer or a file"}},
+    "keep": {"type": "array", "items": _S, "description": "Titles (or a clear part) of windows and browser tabs this task opened "
+             "that the owner asked to see, hear or use. The others are closed. Empty when they only wanted an answer or a file"}},
     ["answer", "complete", "keep"])
 
 CHECK = """You check the work of an assistant on a Windows laptop. Be strict but fair.
@@ -135,6 +136,19 @@ def _windows() -> list[tuple[int, str]]:
         return []
 
 
+def _tabs() -> dict[tuple, str]:
+    from owen.skills import _apps
+    try:
+        return _apps.browser_tabs()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _close_tab(key: tuple) -> bool:
+    from owen.skills import _apps
+    return _apps.close_tab(key)
+
+
 class _NoMemory:
     def recent_turns(self, **kw: Any) -> list:
         return []
@@ -168,6 +182,7 @@ class Worker:
         self.question = ""
         self.mine: set[int] = set()               # windows that came up while this task was opening something
         self.opening: tuple[float, set[int]] | None = None     # when, and what was open just before
+        self.my_tabs: dict[tuple, str] = {}       # browser tabs this task opened in windows that were already open
 
     async def _progress(self, text: str) -> None:
         print(f"  · {text}", flush=True)
@@ -261,15 +276,20 @@ class Worker:
         self.screen = self.screen or name in ("computer_task", "search_in_app", "click_on_screen")
         opens = name.startswith(("open_", "computer_", "browser_open", "play_", "search_in"))
         await asyncio.to_thread(self._notice)
+        tabs_before: dict[tuple, str] = {}
         if opens:
             self.opening = (time.monotonic(), {h for h, _ in _windows()})
+            tabs_before = await asyncio.to_thread(_tabs)
         t = time.monotonic()
         got = await self.hands.run_tool(name, args)
+        if opens:                                 # a page may still be coming up; other tools were slow enough already
+            web = name.startswith(("open_website", "browser_open", "play_", "search_web"))
+            await asyncio.to_thread(self._new_tabs, tabs_before, 2.0 if web else 0.0)
         log.info("task: %s (%.1fs) -> %s", name, time.monotonic() - t, " ".join(got.split())[:160])
         shown = {k: (v if len(str(v)) < 4000 else f"{str(v)[:4000]}... ({len(str(v))} characters)") for k, v in args.items()}
         self.evidence.append(f"{name}({json.dumps(shown, ensure_ascii=False)}) -> {got[:5000 if name in ('research', 'look_up', 'read_file') else 900]}")
         if opens:
-            mine = [t for _, t in await asyncio.to_thread(self._notice)]
+            mine = [t for _, t in await asyncio.to_thread(self._notice)] + [f"browser tab {n!r}" for n in self.my_tabs.values()]
             got += f"\n(Windows this task opened: {'; '.join(mine)})" if mine else ""
         if self.calls[key] > 1:
             got += "\n(You made this same call before. If it didn't help then, do something else.)"
@@ -303,12 +323,42 @@ class Worker:
             self.mine |= {h for h, _ in now} - self.opening[1]
         return [(h, t) for h, t in now if h in self.mine]
 
+    def _new_tabs(self, before: dict[tuple, str], wait: float = 2.0) -> None:
+        """Tabs that came up in windows that were already open (a site opens as a new tab, a moment after the call)."""
+        had = {k[0] for k in before}             # a new browser window closes whole with the other windows
+        if not had:
+            return
+        end = time.monotonic() + wait
+        while True:
+            now = _tabs()
+            new = {k: n for k, n in now.items() if k not in before and k[0] in had}
+            if new or time.monotonic() > end:
+                break
+            time.sleep(0.3)
+        self.my_tabs.update(new)
+        for k in list(self.my_tabs):              # names change as pages load
+            if k in now:
+                self.my_tabs[k] = now[k]
+
     def _tidy(self, keep: list[str]) -> None:
         """Ask the others to close, as the X button does: unsaved work still gets its own question from the app."""
         import ctypes
         from ctypes import wintypes
+
+        def kept(title: str) -> bool:
+            return any(len(k) > 2 and (k.lower() in title.lower() or title.lower() in k.lower()) for k in keep)
+        closing = [h for h, title in self._notice() if not kept(title)]
+        now = _tabs() if self.my_tabs else {}
+        for key in list(self.my_tabs):
+            name = now.get(key)
+            if name is None or key[0] in closing:    # gone already, or its whole window closes anyway
+                self.my_tabs.pop(key)
+                continue
+            if not kept(name) and _close_tab(key):
+                log.info("task: closed the tab %r", name[:60])
+                self.my_tabs.pop(key)
         for h, title in self._notice():
-            if any(len(k) > 2 and (k.lower() in title.lower() or title.lower() in k.lower()) for k in keep):
+            if h not in closing:
                 continue
             log.info("task: closed %r", title[:60])
             ctypes.windll.user32.PostMessageW(wintypes.HWND(h), 0x10, 0, 0)

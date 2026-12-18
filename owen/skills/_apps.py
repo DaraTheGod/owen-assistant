@@ -122,6 +122,55 @@ def find(name: str, wins: list[Win] | None = None) -> list[Win]:
     return [w for w in wins if (w.web_app or w.process == STORE_HOST) and word.search(w.title)]
 
 
+def _tab_items(hwnd: int) -> list:  # noqa: ANN401 - UIA elements
+    from owen.skills import screen
+    from owen.skills._one_reader import one_reader
+
+    @one_reader
+    def read() -> list:
+        auto, _ = screen._uia()
+        found = auto.ElementFromHandle(hwnd).FindAll(4, auto.CreatePropertyCondition(30003, 50019))      # TabItem
+        return [found.GetElement(i) for i in range(found.Length)]
+    return read()
+
+
+def browser_tabs() -> dict[tuple, str]:
+    """Every tab of every browser window: (window, the tab's own id) -> its name. The id stays while the tab lives,
+    whatever page it shows, so a tab opened by Owen is known again later."""
+    out: dict[tuple, str] = {}
+    for w in open_windows():
+        if not w.tab:
+            continue
+        try:
+            for t in _tab_items(w.hwnd):
+                out[(w.hwnd, tuple(t.GetRuntimeId()))] = t.CurrentName or ""
+        except Exception as e:  # noqa: BLE001 - the window went away
+            log.debug("tabs: %s", type(e).__name__)
+    return out
+
+
+def close_tab(key: tuple) -> bool:
+    """Close this one tab with its own X (only that tab, never the window's other tabs)."""
+    from owen.skills import screen
+    hwnd, rid = key
+    try:
+        tab = next((t for t in _tab_items(hwnd) if tuple(t.GetRuntimeId()) == rid), None)
+        if tab is None:
+            return False
+        auto, _ = screen._uia()
+        buttons = tab.FindAll(4, auto.CreatePropertyCondition(30003, 50000))
+        if not buttons.Length:
+            return False
+        close = screen._pattern(buttons.GetElement(buttons.Length - 1), 10000, "IUIAutomationInvokePattern")
+        if close is None:
+            return False
+        close.Invoke()
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.info("closing a tab: %s", type(e).__name__)
+        return False
+
+
 def close_site_tabs(site: str, most: int = 6) -> int:
     """Close every browser tab that shows this site, also when another tab is in front; nothing else. Returns how many."""
     key, closed = clean_name(site), 0

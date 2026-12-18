@@ -37,6 +37,43 @@ def test_closes_what_it_opened_and_keeps_the_result(monkeypatch) -> None:
     assert closed == [2]
 
 
+def test_closes_the_tabs_it_opened_in_the_users_browser(monkeypatch) -> None:
+    import ctypes
+    closed: list = []
+    monkeypatch.setattr(ctypes.windll.user32, "PostMessageW", lambda h, *a: closed.append(h.value), raising=False)
+    monkeypatch.setattr(_worker, "_windows", lambda: [(9, "Mail - Google Chrome")])
+    tabs = {(9, (1,)): "Mail", (9, (2,)): "Docs"}       # the user's own tabs
+    monkeypatch.setattr(_worker, "_tabs", lambda: dict(tabs))
+    monkeypatch.setattr(_worker, "_close_tab", lambda key: closed.append(key) or tabs.pop(key) is not None)
+    w = _worker.Worker({"llm": FakeLLM(), "tools": ToolRegistry()}, "x")
+    before = dict(tabs)
+    tabs[(9, (3,))] = "Loading..."
+    w._new_tabs(before, wait=0)
+    tabs[(9, (3,))] = "Cambodia news - Search"          # its name as the page settled
+    tabs[(9, (4,))] = "Weather"                          # opened by a later step
+    w._new_tabs({k: v for k, v in tabs.items() if k != (9, (4,))}, wait=0)
+    assert w.my_tabs == {(9, (3,)): "Cambodia news - Search", (9, (4,)): "Weather"}
+    w._tidy(["Weather"])                                 # kept: it is the answer
+    assert closed == [(9, (3,))] and set(tabs) == {(9, (1,)), (9, (2,)), (9, (4,))}
+
+
+def test_tabs_in_a_window_it_opened_close_with_the_window(monkeypatch) -> None:
+    import ctypes
+    closed: list = []
+    monkeypatch.setattr(ctypes.windll.user32, "PostMessageW", lambda h, *a: closed.append(h.value), raising=False)
+    now: list = []
+    monkeypatch.setattr(_worker, "_windows", lambda: list(now))
+    monkeypatch.setattr(_worker, "_tabs", lambda: {(5, (1,)): "Search"} if now else {})
+    monkeypatch.setattr(_worker, "_close_tab", lambda key: closed.append(key) or True)
+    w = _worker.Worker({"llm": FakeLLM(), "tools": ToolRegistry()}, "x")
+    w.opening = (_worker.time.monotonic(), set())
+    w._new_tabs(_worker._tabs(), wait=0)                 # no browser was open before: nothing to track
+    now.append((5, "Search - Google Chrome"))
+    w._notice()
+    w._tidy([])
+    assert w.my_tabs == {} and closed == [5]
+
+
 async def test_stuck_on_screen_hands_over_to_the_whole_agent(monkeypatch) -> None:
     async def stuck(context, goal):
         return "I'm stuck: clicked 'x' isn't changing anything."

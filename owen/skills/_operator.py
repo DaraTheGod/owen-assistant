@@ -59,6 +59,7 @@ class Control:
     enabled: bool = True
     readonly: bool = False
     el: Any = field(default=None, repr=False, compare=False)     # the live control, when there is one
+    secret: bool = False                                         # shows a key: blacked out in the picture
 
     @property
     def centre(self) -> tuple[int, int]:
@@ -213,6 +214,14 @@ def _picture(view: View) -> tuple[str, tuple[int, int], float]:
     scale = max(1.0, img.width() / SHOT_WIDTH)
     if scale > 1.0:
         img = img.scaledToWidth(SHOT_WIDTH, Qt.TransformationMode.SmoothTransformation)
+    hidden = [c for c in view.controls if c.secret]
+    if hidden:                                    # keys on screen: black boxes, before anything else is drawn
+        p = QPainter(img)
+        for c in hidden:
+            x1, y1 = round((c.rect[0] - view.rect[0]) / scale), round((c.rect[1] - view.rect[1]) / scale)
+            x2, y2 = round((c.rect[2] - view.rect[0]) / scale), round((c.rect[3] - view.rect[1]) / scale)
+            p.fillRect(QRect(x1, y1, x2 - x1, y2 - y1), QColor(0, 0, 0))
+        p.end()
     if QGuiApplication.instance() is not None:    # fonts need the Qt app; without it the list is enough
         p = QPainter(img)
         f = p.font()
@@ -302,11 +311,22 @@ def observe() -> View:
     except Exception as e:  # noqa: BLE001 - some apps expose nothing; the picture still works
         v.controls = menus
         log.info("controls unreadable: %s", type(e).__name__)
+    _hide_keys(v)
     try:
         v.image, v.size, v.scale = _picture(v)
     except Exception as e:  # noqa: BLE001
         log.warning("window picture failed: %s", e)
     return v
+
+
+def _hide_keys(v: View) -> None:
+    """A key or token on screen (a tab named after a pasted key, a config file) is never sent: its text is replaced
+    and the picture gets a black box where it is."""
+    from owen.core.safety import has_key, hide_keys
+    v.title = hide_keys(v.title)
+    for c in v.controls:
+        if has_key(c.name) or has_key(c.value):
+            c.name, c.value, c.secret = hide_keys(c.name), hide_keys(c.value), True
 
 
 # ---------------------------------------------------------------- the hands
@@ -373,6 +393,9 @@ class Hands:
         u, h = ctypes.windll.user32, wintypes.HWND(view.hwnd)
         if action == "close":
             u.PostMessageW(h, 0x10, 0, 0)         # like the X button: the app may still ask to save
+        elif action in PLACES:
+            from owen.skills import _layout
+            _layout.place(view.hwnd, action)
         else:
             u.ShowWindow(h, {"maximize": 3, "minimize": 6, "restore": 9}[action])
         return ""
@@ -438,6 +461,7 @@ _EFFECT = {"type": "string", "enum": ["none", "sends", "deletes", "buys", "posts
            "description": "What this action itself causes outside the screen. 'sends' = a message or email "
                           "goes out, 'posts' = publishes, 'account' = changes login/security/subscription. "
                           "Opening, searching, selecting, typing a draft = none."}
+PLACES = ["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"]
 _HOLD = {"type": "string", "enum": ["shift", "ctrl", "alt"],
          "description": "A key held down meanwhile (shift: round circles, square squares, straight lines)"}
 _SAY = {"type": "string", "description": "Required when effect is not none: exactly what will happen, in plain "
@@ -471,8 +495,10 @@ ACTIONS = [
         {"points": {"type": "array", "description": "2 to 80 points [x, y] in the picture, in drawing order",
                     "items": {"type": "array", "items": {"type": "number"}}},
          "hold": _HOLD, "effect": _EFFECT}, ["points", "effect"]),
-    _fn("window", "Change the window in front itself. (Full screen is a key or button of the app, not this.)",
-        {"action": {"type": "string", "enum": ["maximize", "minimize", "restore", "close"]}}, ["action"]),
+    _fn("window", "Change or place the window in front itself: maximize, minimize, restore, close, or put it in a half or "
+                  "corner of the screen. Never drag a title bar or a tab to move a window. (A video's full screen is the "
+                  "player's key or button, not this.)",
+        {"action": {"type": "string", "enum": ["maximize", "minimize", "restore", "close", *PLACES]}}, ["action"]),
     _fn("open_app", "Open an app, or bring it to the front if it is already open.", {"name": {"type": "string"}}, ["name"]),
     _fn("open_website", "Open a website in the browser.", {"site": {"type": "string"}}, ["site"]),
     _fn("read_page", "Read the WHOLE text of the page or document in the window, also what is scrolled out of sight. "
@@ -531,6 +557,7 @@ position and text in any language. Then call the next action. After it you get a
   The video itself is then already chosen: playing it counts as done, and "next" would leave it. To change a setting of
   the video, get past the ad first: click its skip button, or wait a few seconds until there is one.
 - Choose sensible defaults yourself. Use ask_user only if a wrong guess would matter.
+- Do what the goal asks and no more: don't save, rename or create files unless the goal says so; leave the work open.
 - Set effect honestly. Anything that sends, deletes, buys, posts, installs or changes an account is shown to the
   user for approval first; only do it when the goal asks for it.
 - Never type passwords, codes or card details. If a login is needed, ask_user to log in.
@@ -910,10 +937,13 @@ class Operator:
 
     async def _window(self, a: dict) -> str:
         action = str(a.get("action") or "")
-        if action not in ("maximize", "minimize", "restore", "close"):
+        if action not in ("maximize", "minimize", "restore", "close", *PLACES):
             return "Error: unknown window action."
         err = await asyncio.to_thread(self.hands.window, self.view, action)
-        return f"Error: {err}." if err else self._done(f"{action.removesuffix('e')}ed the window")
+        if err:
+            return f"Error: {err}."
+        return self._done(f"put the window on the {action.replace('-', ' ')}" if action in PLACES
+                          else f"{action.removesuffix('e')}ed the window")
 
     async def _scroll(self, a: dict) -> str:
         _, pos, err = self._target(a)

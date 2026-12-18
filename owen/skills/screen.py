@@ -104,10 +104,15 @@ def _uia():
     return auto, UIA
 
 
-@one_reader
 def visible_elements() -> list[tuple[str, object]]:
     """(name, element) for named, on-screen elements of the window the user means
-    (the front window, skipping Owen's own windows and the terminal it runs in)."""
+    (the front window, skipping Owen's own windows and the terminal it runs in). Keys and tokens in names are hidden."""
+    from owen.core.safety import hide_keys
+    return [(hide_keys(n), el) for n, el in _visible_elements()]
+
+
+@one_reader
+def _visible_elements() -> list[tuple[str, object]]:
     global _last_hwnd
     auto, UIA = _uia()
     hwnd = _input.target_window()

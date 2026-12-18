@@ -383,7 +383,11 @@ def find_files(query: str, folder: str | None = None, limit: int = 10) -> str:
 
 
 def open_file(path: str) -> str:
-    p = Path(path).expanduser()
+    from owen.skills.files import resolve      # "Desktop\Owen Test" means the same here as for the file tools
+    try:
+        p = resolve(path)
+    except (ValueError, PermissionError) as e:
+        return f"I can't open that: {e}."
     if not p.exists():
         return f"{p} doesn't exist."
     os.startfile(str(p))

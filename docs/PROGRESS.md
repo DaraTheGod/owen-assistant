@@ -131,6 +131,22 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
   line) in 151 s, $0.02; smiley in 297 s, $0.05 (blocky right eye); tree 1 hatched with thin lines; tree 2 (after the fill rule) solid
   green crown, brown trunk, "Spring" in big letters, 217 s, $0.04. The task harness took over each time the operator ran out of rounds.
 
+## Long tasks of other kinds (2026-12-18)
+Live, real models, typed speech (`live/task.py` in the scratchpad). Windows and files the tests made were removed after.
+| Task | Result | Time | Cost |
+|---|---|---|---|
+| Web research -> three sleep tips written in a new Notepad note | right; 1st run saved a file to the Desktop, 2nd to Documents unasked; 3rd (after the fix) typed into a new unsaved tab | 39-54 s | $0.01 |
+| Folder on the Desktop + plan.txt with a pasta shopping list + open the folder | right; `open_file` first missed "Desktop\..." | 13 s | $0.001 |
+| Calculator and Notepad side by side, 15 % of 2480, answer into Notepad | 372 right, but messy: dragged one of the user's Notepad tabs out to a new window, moved windows by hand | 63 s | $0.01 |
+| Settings: Windows version, RAM, free space on C | all three right | 19 s | $0.002 |
+Fixed from these:
+- **Keys never go to a model:** a Notepad tab was named after an API key and was sent with the screen. `safety.KEY_LIKE` / `hide_keys`
+  (sk-, ghp_, AKIA, xox, AIza, JWTs, private-key blocks, long mixed random strings) now cleans control names, values, titles, page
+  text (`_reader.tidy`) and element lists (`screen.visible_elements`); the operator's picture gets a black box over such controls.
+- **No files nobody asked for:** worker and operator rules, and `write_file` says it is only for files the owner asked for.
+- `open_file` understands "Desktop\X" like the file tools. The operator places windows itself (`window` left/right/corners) and is
+  told never to drag a title bar or tab. Task cleanup only looks at app windows (it was "closing" 15 popups of Notepad).
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.

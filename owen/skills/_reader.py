@@ -18,8 +18,9 @@ _SECRET_LINE = re.compile(r"(?i)\b([\w-]*(?:password|passwd|secret|token|api[_-]
 
 def tidy(text: str) -> str:
     """Plain lines without gaps; anything that looks like a stored password or key is hidden."""
+    from owen.core.safety import hide_keys
     text = re.sub(r"[ \t\u00a0\ufffc\u200b]+", " ", text.replace("\r\n", "\n").replace("\r", "\n"))
-    return _SECRET_LINE.sub(r"\1[hidden]", re.sub(r"\s*\n\s*", "\n", text)).strip()
+    return hide_keys(_SECRET_LINE.sub(r"\1[hidden]", re.sub(r"\s*\n\s*", "\n", text))).strip()
 
 
 def read_window(hwnd: int, wait: float = 3.0) -> str:

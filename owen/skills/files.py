@@ -298,7 +298,9 @@ def setup(context: dict) -> list[Tool]:
         tool("read_file", "Read the text of a file (Word, Excel, PowerPoint, PDF, text, csv, code). Long files come in parts.",
              need("path", path={**s, "description": where}, start={"type": "integer"}))(guarded(read_file)),
         tool("list_folder", "List what is in a folder, newest first.", need("path", path={**s, "description": where}))(guarded(list_folder)),
-        tool("write_file", "Create a new file with finished content: .docx (Word; # headings, - bullets, **bold**), .xlsx (Excel; comma-separated "
+        tool("write_file", "Only when the owner asks for a file or document to be made or saved. (To write something IN an "
+             "app - a note in Notepad, a message - type it there with computer_task and leave it unsaved.) "
+             "Creates a new file with finished content: .docx (Word; # headings, - bullets, **bold**), .xlsx (Excel; comma-separated "
              "lines, formulas like =SUM(B2:B5)), .txt, .md, .csv, .html. Never overwrites: a taken name gets a number. To change "
              "a file you made yourself, give the same path, the whole new content and update=true. Returns the real path.",
              need("path", "content", path={**s, "description": where}, content={**s, "description": "The complete text"}, update={"type": "boolean"}), safety=Safety.NOTIFY,

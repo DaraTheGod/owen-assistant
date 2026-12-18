@@ -52,9 +52,13 @@ def _cloaked(hwnd: int) -> bool:
 
 
 def _tool_window(hwnd: int) -> bool:
+    """Not in the taskbar: floating widgets and Owen's glow (WS_EX_TOOLWINDOW), and popups that belong to another
+    window (menus, flyouts, "PopupHost"), unless they ask for a taskbar button (WS_EX_APPWINDOW)."""
     u = ctypes.windll.user32
     u.GetWindowLongW.restype = ctypes.c_long
-    return bool(u.GetWindowLongW(wintypes.HWND(hwnd), -20) & 0x80)   # WS_EX_TOOLWINDOW: floating widgets, Owen's glow
+    u.GetWindow.restype = ctypes.c_void_p
+    ex = u.GetWindowLongW(wintypes.HWND(hwnd), -20)
+    return bool(ex & 0x80) or (bool(u.GetWindow(wintypes.HWND(hwnd), 4)) and not ex & 0x40000)
 
 
 def open_windows() -> list[Win]:

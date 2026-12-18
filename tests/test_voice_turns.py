@@ -255,11 +255,13 @@ async def test_stop_while_working_ends_the_work(memory):
 
 
 async def test_hearing_starts_during_the_pause(memory):
-    """The careful hearing is already done when the pause ends, and is thrown away if the user goes on."""
+    """The careful hearing is already done when the pause ends. If the user goes on, only the new words are heard
+    (with the first part as context), and the first part is kept."""
     from types import SimpleNamespace as N
     for tail, want_calls in ((0.0, 1), (0.05, 2)):
         o = owen(memory, "Search chart of luck.", "Search Jar of Love.")
-        o.llm = FakeLLM(reply("Search Jar of Love."), reply("Search Jar of Love live."))
+        o.stt.transcribe = lambda audio: "Search chart of luck." if len(audio) >= RATE else "Live."
+        o.llm = FakeLLM(reply("Search Jar of Love."), reply("Live version."))
         o.loop, seen = asyncio.get_running_loop(), []
         o.agent = N(prefetch=seen.append)
         spoken = np.ones(RATE, dtype=np.float32) * 0.02
@@ -270,7 +272,12 @@ async def test_hearing_starts_during_the_pause(memory):
         o._record = record
         text = await o.listen(1)
         assert len(o.llm.calls) == want_calls and seen == ["Search chart of luck."]
-        assert text == ("Search Jar of Love." if want_calls == 1 else "Search Jar of Love live.")
+        if want_calls == 1:
+            assert text == "Search Jar of Love."
+        else:
+            assert text == "Search Jar of Love. Live version."
+            situation = o.llm.calls[1][1][0]["content"]
+            assert "Earlier in this same request the user said: Search chart of luck." in situation
 
 
 def test_a_finished_sentence_waits_less():

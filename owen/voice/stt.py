@@ -235,9 +235,14 @@ class STT:
         return "" if is_hallucination(text) else text
 
     def transcribe(self, audio: np.ndarray) -> str:
+        return self.transcribe_after(audio, "")
+
+    def transcribe_after(self, audio: np.ndarray, earlier: str) -> str:
+        """Write down one piece of a request; `earlier` is what the user said just before it, in the same breath."""
+        prompt = f"{self.prompt} {earlier[-300:]}" if earlier else self.prompt
         kw = dict(language="en", beam_size=self.beam_size, vad_filter=True,
                   vad_parameters={"min_silence_duration_ms": 700, "speech_pad_ms": 300},
-                  condition_on_previous_text=False, initial_prompt=self.prompt)
+                  condition_on_previous_text=False, initial_prompt=prompt)
 
         def run(model: Any) -> str:
             try:  # bias Whisper toward the name so "Owen" isn't heard as "Omen" / "I win"
@@ -276,6 +281,12 @@ class SoonSTT:
         if self._real is None:
             raise RuntimeError("no speech model")
         return self._real.transcribe(audio)
+
+    def transcribe_after(self, audio: np.ndarray, earlier: str) -> str:
+        self._done.wait()
+        if self._real is None:
+            raise RuntimeError("no speech model")
+        return self._real.transcribe_after(audio, earlier)
 
     def quick(self, audio: np.ndarray, hint: str = "") -> str:
         return self._real.quick(audio, hint) if self._real is not None else ""

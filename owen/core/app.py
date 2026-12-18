@@ -516,6 +516,11 @@ class Owen:
         self._early = None
         self._marks = {}
         ahead = state == State.LISTENING
+        from owen.voice.pieces import Pieces
+        show = getattr(self.bus, "words", None) if ahead else None
+        pieces = self._pieces = Pieces(self._write_down, self._hear_piece if ahead else None, show)
+        if show:
+            show("")
         audio = await asyncio.to_thread(
             self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 60),
             start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.01),
@@ -547,7 +552,7 @@ class Owen:
                     turn.mark("ears", self._marks["ears"])
                 return self._drop_echo(text)
         else:
-            text = await asyncio.to_thread(self.stt.transcribe, audio)
+            text = await asyncio.to_thread(pieces.add, audio)      # only what came after the last pause
             if turn:
                 turn.mark("laptop")
         # Don't rush: if the sentence stops on "and" / "the" / "um", the user is still thinking - keep listening.
@@ -562,7 +567,7 @@ class Owen:
                 break
             import numpy as np
             audio = np.concatenate([audio, np.zeros(1600, dtype=audio.dtype), more])
-            text = await asyncio.to_thread(self.stt.transcribe, audio)
+            text = await asyncio.to_thread(pieces.add, audio)
             if turn:
                 quiet = trailing_quiet(more, self._end_level())
                 turn.marks["stopped"] = time.monotonic() - quiet     # the wait starts after the last words
@@ -572,10 +577,35 @@ class Owen:
         self.bus.level(0.0)
         if state == State.CONFIRMING:        # a yes must come from the user's mouth, never from a model's guess
             return self._drop_echo(text)
-        text = await self._understand(audio, text)
+        text = await self._understand(audio, text, pieces)
         if turn and "ears" in self._marks:
             turn.mark("ears", self._marks["ears"])
         return self._drop_echo(text)
+
+    def _write_down(self, audio, earlier: str) -> str:  # noqa: ANN001 - recording thread or a worker thread
+        """The laptop's text of one piece; `earlier` = the pieces before it, so names and the sentence carry on."""
+        if after := getattr(self.stt, "transcribe_after", None):
+            return after(audio, earlier)
+        return self.stt.transcribe(audio)
+
+    def _hear_piece(self, audio, earlier: str, said: str):  # noqa: ANN001, ANN202 - returns Future | None
+        """Start the cloud ears on one piece while the user goes on talking. Not for fixed commands ("scroll
+        down"): the laptop hears those right, and they must not wait."""
+        from owen.voice.interrupt import is_stop
+        whole = f"{earlier} {said}".strip()
+        loop = getattr(self, "loop", None)
+        if not self.vcfg.get("cloud_ears", True) or not loop or self._is_simple(whole) or is_stop(whole):
+            return None
+        from owen.voice.ears import hear
+
+        async def job() -> str | None:
+            situation = self._situation()
+            if earlier:
+                situation += f"\nEarlier in this same request the user said: {earlier}"
+            got = await hear(self.llm, audio, situation, name=self.cfg.get("assistant", {}).get("name", "Owen"))
+            self._marks["ears"] = time.monotonic()
+            return got
+        return asyncio.run_coroutine_threadsafe(job(), loop)
 
     def _timed(self, step: str) -> None:
         """The reply to the current request is heard now: log where its time went (once)."""
@@ -600,7 +630,8 @@ class Owen:
         if not getattr(self.stt, "ready", True):
             return False
         try:
-            text = self.stt.transcribe(audio)
+            pieces = getattr(self, "_pieces", None)
+            text = pieces.add(audio) if pieces else self.stt.transcribe(audio)
             if (marks := getattr(self, "_marks", None)) is not None:
                 marks["laptop"] = time.monotonic()
             if self._is_simple(text) or is_stop(text) or (len(text.split()) <= 2 and is_yes(text)):
@@ -610,7 +641,8 @@ class Owen:
                 return False
             if not ahead or not self.loop:
                 return False                     # a confirm question: no hurry
-            self._early = (len(audio), text, asyncio.run_coroutine_threadsafe(self._understand(audio, text), self.loop))
+            self._early = (len(audio), text,
+                           asyncio.run_coroutine_threadsafe(self._understand(audio, text, pieces), self.loop))
             self.loop.call_soon_threadsafe(self.agent.prefetch, text)
             return float(self.vcfg.get("finished_silence_seconds", 1.2))
         except Exception:  # noqa: BLE001
@@ -629,16 +661,20 @@ class Owen:
         m = self.router.match(strip_greeting(split_wake(text) or text)) if text else None
         return bool(m) and m.tool in SURE_TOOLS
 
-    async def _understand(self, audio, text: str) -> str:  # noqa: ANN001
-        """Whisper's text, improved by the model that hears the recording and knows the situation."""
+    async def _understand(self, audio, text: str, pieces: Any = None) -> str:  # noqa: ANN001
+        """Whisper's text, improved by the model that hears the recording and knows the situation. With `pieces`,
+        the cloud already heard each piece while the user was talking: only its answers are put together."""
         from owen.voice.interrupt import is_stop
         if not text or self._is_simple(text) or is_stop(text) or not self.vcfg.get("cloud_ears", True):
             return text
-        from owen.voice.ears import hear
-        better = await hear(self.llm, audio, self._situation(),
-                            name=self.cfg.get("assistant", {}).get("name", "Owen"))
-        if hasattr(self, "_marks"):
-            self._marks["ears"] = time.monotonic()
+        if pieces is not None and any(job is not None for job in pieces.cloud):
+            better = await pieces.better(len(pieces.texts))
+        else:
+            from owen.voice.ears import hear
+            better = await hear(self.llm, audio, self._situation(),
+                                name=self.cfg.get("assistant", {}).get("name", "Owen"))
+            if hasattr(self, "_marks"):
+                self._marks["ears"] = time.monotonic()
         if better and better != text:
             log.info("ears: %r (laptop heard %r)", better, text)
         from owen.voice.ears import differs
@@ -1050,6 +1086,8 @@ class Owen:
                 timeout = v.get("follow_up_seconds", 8)
                 continue
             log.info("heard: %s", text)
+            if words := getattr(self.bus, "words", None):
+                words(text)                      # the cleaned-up version replaces the live words
             turn = getattr(self, "_turn", None)
             turn = turn if turn and not turn.done else None
             if turn:

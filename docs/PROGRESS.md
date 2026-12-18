@@ -241,8 +241,14 @@ Fixed from these:
 - Measured (synthetic speech, real cloud ears, 2026-12-18): whole recording 3 s -> 2.0 s, 20 s -> 1.3 s, 44 s -> 2.3 s;
   streaming (only the last 4.7 s piece left, earlier pieces' text as context) -> 0.8 s, text joined correctly.
   Whisper was not measured: the GPU (RTX 3050, 4 GB) had 2.2 GB free with the installed Owen on it.
-- Found: at each pause `_whole_command` re-transcribes the WHOLE recording and sends the whole recording to the cloud
-  ears again, so long requests get slower; streaming fixes this (next).
+- Found: at each pause `_whole_command` re-transcribed the WHOLE recording and sent the whole recording to the cloud
+  ears again, so long requests got slower.
+- Streaming (done): `voice/pieces.py`. At each pause only the audio after the last cut is written down
+  (`STT.transcribe_after`, earlier pieces as Whisper's prompt) and sent to the cloud ears in the background with
+  "Earlier in this same request the user said: …". When the user stops, only the last piece is left; `Pieces.better`
+  joins the cloud's pieces (the laptop's text where the cloud missed one). Fixed commands skip the cloud as before.
+  Live words: `StateBus.words` -> the glow window draws subtitles at the bottom (last ~3 lines) while listening and
+  thinking; the cleaned-up text replaces them when Owen starts working.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

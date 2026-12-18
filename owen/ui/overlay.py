@@ -7,7 +7,7 @@ import sys
 import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QGuiApplication, QImage, QPainter,
+from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFont, QGuiApplication, QImage, QPainter,
                            QPainterPath, QPolygonF)
 from PySide6.QtWidgets import QWidget
 
@@ -28,12 +28,15 @@ class Bridge(QObject):
     state_changed = Signal(str)
     level_changed = Signal(float)
     notified = Signal(str)
+    words_changed = Signal(str)     # the user's words so far, live
     settings_requested = Signal()   # emitted from any thread; opens the Control Center
 
     def attach(self, bus: StateBus) -> None:
         bus.on_state(lambda s: self.state_changed.emit(State(s).value))
         bus.on_level(lambda v: self.level_changed.emit(float(v)))
         bus.on_notify(lambda t: self.notified.emit(str(t)))
+        if hasattr(bus, "on_words"):
+            bus.on_words(lambda t: self.words_changed.emit(str(t)))
 
 
 def _make_click_through(hwnd: int) -> None:
@@ -59,6 +62,7 @@ class Overlay(QWidget):
         self.level = 0.0          # smoothed speech level 0..1
         self._target_level = 0.0
         self.opacity = 0.0        # fades in/out
+        self.words = ""           # the user's words so far, shown like subtitles while listening and thinking
         self._t0 = time.monotonic()
         self._buf: QImage | None = None
         self._fit_screen()
@@ -76,8 +80,13 @@ class Overlay(QWidget):
         _make_click_through(int(self.winId()))
 
     # ---- slots ----
+    def set_words(self, text: str) -> None:
+        self.words = " ".join(text.split())
+
     def set_state(self, value: str) -> None:
         self.state = State(value)
+        if self.state == State.IDLE:
+            self.words = ""
         if self.state != State.IDLE and not self.isVisible():
             self._fit_screen()
             self.show()
@@ -173,7 +182,35 @@ class Overlay(QWidget):
         out = QPainter(self)
         out.setRenderHint(QPainter.SmoothPixmapTransform)
         out.drawImage(QRectF(0, 0, w, h), self._buf)
+        if self.words and self.state in (State.LISTENING, State.THINKING):
+            self._subtitle(out, w, h)
         out.end()
+
+    def _subtitle(self, p: QPainter, w: float, h: float) -> None:
+        """The user's words at the bottom of the screen, above the taskbar: the last few lines only."""
+        text = subtitle_text(self.words)
+        font = QFont("Segoe UI", 15)
+        p.setFont(font)
+        p.setRenderHint(QPainter.Antialiasing)
+        width = min(w * 0.6, 900.0)
+        box = p.boundingRect(QRectF(0, 0, width, h), int(Qt.AlignCenter | Qt.TextWordWrap), text)
+        screen = QGuiApplication.primaryScreen()
+        bottom = h
+        if screen:
+            avail, full = screen.availableGeometry(), screen.geometry()
+            bottom = float(avail.bottom() - full.top())
+        pad = 14.0
+        rect = QRectF((w - box.width()) / 2 - pad, bottom - box.height() - 2 * pad - 48,
+                      box.width() + 2 * pad, box.height() + 2 * pad)
+        back = QColor(10, 12, 20)
+        back.setAlphaF(0.72 * self.opacity)
+        p.setPen(Qt.NoPen)
+        p.setBrush(back)
+        p.drawRoundedRect(rect, 12, 12)
+        fore = QColor(255, 255, 255)
+        fore.setAlphaF(min(1.0, self.opacity * 1.1))
+        p.setPen(fore)
+        p.drawText(rect.adjusted(pad, pad, -pad, -pad), int(Qt.AlignCenter | Qt.TextWordWrap), text)
 
 
 INNER_RADIUS = 36.0   # px: rounded inner corners of the glow
@@ -183,6 +220,18 @@ SHIMMER_SPEED = 35.0  # degrees/s the travelling highlight moves
 SHIMMER_ALPHA = 0.28  # its peak brightness (keep subtle)
 # Many thin, faint layers stacked = smooth soft falloff (wide/faint -> thin/bright).
 LAYERS = tuple((2.2 * (1 - i / 12) ** 1.6 + 0.35, 0.05 + 0.02 * i) for i in range(12))
+
+
+SUBTITLE_CHARS = 220  # about three lines: older words scroll away
+
+
+def subtitle_text(words: str, most: int = SUBTITLE_CHARS) -> str:
+    """The end of what the user said, cut at a word, with … when the start is left out."""
+    words = " ".join(words.split())
+    if len(words) <= most:
+        return words
+    tail = words[-most:]
+    return "…" + tail[tail.find(" ") + 1:] if " " in tail else "…" + tail
 
 
 def _ripple(s: float, t: float, speed: float) -> float:

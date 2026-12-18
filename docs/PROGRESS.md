@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-18 · Tests: **485 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-18 · Tests: **492 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -74,6 +74,19 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 - Measured on a recording from this laptop with four-voice commands mixed in: whole sentences understood with a video at the user's loudness
   13 -> 17 of 18, half as loud 15 -> 18, more than twice as loud 9 -> 13. 13 dB less video, 1.2 ms of work per 80 ms.
 - Over media the name is still needed ("Owen, next song"). Not tested: the user's own voice over loud music.
+
+## YouTube without keys, ads all the time, and no more crashes (2026-12-18)
+- **Whole page selected:** the old YouTube-app search pressed `/` and Ctrl+A without checking where the cursor was. Now `skills/_youtube.py` fills
+  the search box and presses its button through the page's own parts (any language), then starts the chosen result: no keyboard, no mouse,
+  no model. Live: 5 of 5 songs, the right video, about 3 s each. "Search X on YouTube" shows results (`search_youtube`); "play any song" lets the
+  agent pick a real song for the user.
+- **Ads:** `_ads.guard` watches the player for as long as a YouTube window is open, also in the middle of a video and for videos the user
+  started; presses Skip, closes ad banners over the picture. Holds on to the player, so a look costs about nothing. Off: `skills.skip_ads`.
+  The test profile got no ads in 14 videos today; the player names were proven on a real ad on 2026-12-17.
+- **Crash after a click:** Owen.exe died in python312.dll at 01:03 (and 12-17 11:46), each time in the middle of writing its own crash report
+  for a harmless COM error. The report now covers only the thread with the error (`config.py`).
+- **Hang:** two threads reading a loading page could wait forever (1 of 2 starts). Now one reader at a time (`skills/_one_reader.py`) and
+  Windows gives up after 6 s (`IUIAutomation2.TransactionTimeout`). 14 starts after the fix, none hung.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

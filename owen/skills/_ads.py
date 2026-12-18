@@ -1,54 +1,92 @@
-"""Ads before a YouTube video: notice them, wait, and press the player's own Skip button when it appears.
+"""YouTube ads, before a video and in the middle of it: notice them and press the player's own Skip button.
 
-The player says by itself that an ad is running (the names of its parts, the same in every language),
-so this needs no picture, no model and no mouse. An ad without a Skip button simply plays to its end."""
+The player says by itself that an ad is running (the names of its parts, the same in every language), so this needs no
+picture, no model and no mouse. While a YouTube window is open a guard keeps looking at the player; that costs next to
+nothing, because it holds on to the player instead of searching the page. An ad without a Skip button plays to its end."""
 from __future__ import annotations
 
 import logging
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
+from owen.skills._one_reader import one_reader
 
 log = logging.getLogger(__name__)
-CLASS_NAME, MATCH_SUBSTRING = 30012, 2
-PLAYING, SKIP = "ad-showing", "ytp-skip-ad-button"
-EVERY = 0.7                                       # seconds between looks
-GRACE = 10.0                                      # a page that is still loading shows its ad late
-BETWEEN = 4.0                                     # the second ad of two starts a moment after the first
-LONGEST = 180.0
+CLASS_NAME, AUTOMATION_ID, MATCH_SUBSTRING = 30012, 30011, 2
+PLAYING = "ad-showing"
+SKIP = ("skip-ad-button", "ad-skip-button")       # the player has used both names
+BANNER = "ytp-ad-overlay-close-button"            # an ad lying over the picture
+EVERY = 0.6                                       # seconds between looks at the player
+IDLE = 3.0                                        # ... while no YouTube window is open
+
+_held = threading.local()                         # each thread holds its own player: (window, element)
 
 
-def _find(hwnd: int, part: str) -> Any:
-    """The first element in the window whose class contains `part`, or None."""
+@one_reader
+def _find(root: Any, prop: int, value: str) -> Any:
     from owen.skills import screen
+    auto, _ = _held.__dict__.get("uia") or _held.__dict__.setdefault("uia", screen._uia())
+    cond = (auto.CreatePropertyConditionEx(prop, value, MATCH_SUBSTRING) if prop == CLASS_NAME
+            else auto.CreatePropertyCondition(prop, value))
+    el = auto.ElementFromHandle(root) if isinstance(root, int) else root
+    return el.FindFirst(4, cond) or None          # a null COM pointer is falsy
+
+
+def player(hwnd: int) -> Any:
+    """The video player in this window, or None."""
+    kept = getattr(_held, "player", None)
+    if kept and kept[0] == hwnd:
+        try:
+            if "html5-video-player" in (kept[1].CurrentClassName or ""):
+                return kept[1]
+        except Exception:  # noqa: BLE001 - that page is gone
+            pass
+    _held.player = None
     try:
-        auto, _ = screen._uia()
-        el = auto.ElementFromHandle(hwnd).FindFirst(4, auto.CreatePropertyConditionEx(CLASS_NAME, part, MATCH_SUBSTRING))
-        return el or None                         # a null COM pointer is falsy
+        el = _find(hwnd, AUTOMATION_ID, "movie_player")
     except Exception as e:  # noqa: BLE001 - window closed, older Windows...
-        log.debug("ad check: %s", type(e).__name__)
+        log.debug("player: %s", type(e).__name__)
         return None
+    if el is not None:
+        _held.player = (hwnd, el)
+    return el
 
 
 def showing(hwnd: int) -> bool:
-    return bool(hwnd) and _find(hwnd, PLAYING) is not None
+    """Is an ad playing instead of the video right now?"""
+    el = player(hwnd) if hwnd else None
+    try:
+        return el is not None and PLAYING in (el.CurrentClassName or "").split()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _press(hwnd: int, *names: str) -> bool:
+    from owen.skills import screen
+    el = player(hwnd)
+    if el is None:
+        return False
+    for name in names:
+        try:
+            b = _find(el, CLASS_NAME, name)
+            if b is None or b.CurrentIsOffscreen:
+                continue
+            p = screen._pattern(b, screen.INVOKE_PATTERN_ID, "IUIAutomationInvokePattern")
+            if p is not None:
+                p.Invoke()
+                return True
+        except Exception as e:  # noqa: BLE001 - it can vanish while we reach for it
+            log.debug("skip button: %s", type(e).__name__)
+    return False
 
 
 def press_skip(hwnd: int) -> bool:
     """Press Skip if it is there now."""
-    from owen.skills import screen
-    el = _find(hwnd, SKIP)
-    try:
-        if el is None or el.CurrentIsOffscreen:
-            return False
-        pattern = screen._pattern(el, screen.INVOKE_PATTERN_ID, "IUIAutomationInvokePattern")
-        if pattern is None:
-            return False
-        pattern.Invoke()
-        return True
-    except Exception as e:  # noqa: BLE001 - it can vanish while we reach for it
-        log.debug("skip button: %s", type(e).__name__)
-        return False
+    return _press(hwnd, *SKIP)
+
+
+def close_banner(hwnd: int) -> bool:
+    return _press(hwnd, BANNER)
 
 
 def video_window() -> int:
@@ -61,42 +99,49 @@ def video_window() -> int:
     return found[0] if found else 0
 
 
-_watcher: threading.Thread | None = None
+_guard: threading.Thread | None = None
 _lock = threading.Lock()
-_again = threading.Event()                        # something new was started: begin counting again
 
 
-def wait_out(window: Any, grace: float = GRACE, longest: float = LONGEST) -> str:
-    """Stay with the player until its ads are over: 'none', 'skipped', 'ended' or 'still'."""
-    start = quiet = time.monotonic()
-    seen = pressed = False
-    while time.monotonic() - start < longest:
-        if _again.is_set():
-            _again.clear()
-            start = quiet = time.monotonic()
-            seen = False
-        hwnd = window()
-        if hwnd and showing(hwnd):
-            seen, quiet = True, time.monotonic()
-            if press_skip(hwnd):
-                pressed = True
-                log.info("skipped an ad")
-        elif time.monotonic() - quiet > (BETWEEN if seen else grace):
-            return "skipped" if pressed else "ended" if seen else "none"
+def guard(window: Callable[[], int] = video_window, stop: Callable[[], bool] = lambda: False) -> None:
+    """For as long as Owen runs: skip every ad in an open YouTube window, whoever started the video."""
+    ad, looks, hwnd, pressed_at = False, 0, 0, float("-inf")
+    while not stop():
+        if looks % 5 == 0 or not hwnd:            # which window: not needed at every look
+            hwnd = window()
+        looks += 1
+        if not hwnd or player(hwnd) is None:
+            time.sleep(IDLE)
+            continue
+        now = showing(hwnd)
+        if now != ad:
+            ad = now
+            log.info("an ad started; skipping it as soon as it lets me" if ad else "the ad is over")
+        if ad and time.monotonic() - pressed_at > 1.5 and press_skip(hwnd):
+            pressed_at = time.monotonic()
+            log.info("pressed skip")
+        elif not ad and looks % 8 == 0 and close_banner(hwnd):
+            log.info("closed an ad over the video")
         time.sleep(EVERY)
-    return "still"
 
 
-def watch(window: Any = video_window, grace: float = GRACE) -> None:
-    """Do that in the background; one watcher at a time."""
-    global _watcher
+def _forever() -> None:
+    while True:
+        try:
+            guard()
+        except Exception:  # noqa: BLE001 - never leave the ads alone because of one bad moment
+            log.exception("ad guard")
+            _held.__dict__.clear()
+            time.sleep(IDLE)
+
+
+def watch() -> None:
+    """Make sure the guard is there."""
+    global _guard
     with _lock:
-        if _watcher and _watcher.is_alive():
-            _again.set()
-            return
-        _again.clear()
-        _watcher = threading.Thread(target=wait_out, args=(window, grace), name="owen-ads", daemon=True)
-        _watcher.start()
+        if _guard is None or not _guard.is_alive():
+            _guard = threading.Thread(target=_forever, name="owen-ads", daemon=True)
+            _guard.start()
 
 
 def skip_now() -> str:
@@ -104,6 +149,5 @@ def skip_now() -> str:
     hwnd = video_window()
     if not hwnd or not showing(hwnd):
         return "I don't see an ad playing on YouTube right now, so there is nothing to skip."
-    done = press_skip(hwnd)
-    watch()                                       # often a second one follows
-    return "Skipped." if done else "This ad can't be skipped yet. I'll press skip as soon as the button appears."
+    watch()
+    return "Skipped." if press_skip(hwnd) else "This ad can't be skipped yet. I'll press skip as soon as the button appears."

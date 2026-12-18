@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-from owen.skills import _ads, _input, _win
+from owen.skills import _ads, _input, _win, _youtube
 from owen.skills.base import Tool, tool
 
 log = logging.getLogger(__name__)
@@ -99,40 +99,36 @@ def first_video_id(html: str) -> str | None:
     return m.group(1) if m else None
 
 
-def youtube_app_search(hwnd: int, query: str) -> bool:
-    """The YouTube app has no address bar: use its search box ('/') instead."""
-    if not _win.focus(hwnd):
-        return False
-    time.sleep(0.3)
-    _input.tap("escape")
-    _input.type_text("/")
-    time.sleep(0.2)
-    _input.hotkey("ctrl", "a")
-    _input.type_text(query)
-    _input.tap("enter")
-    return True
-
-
 def play_on_youtube(query: str, new: bool = False) -> str:
+    """Play the best match, in the YouTube window that is open. Says what really plays, and whether an ad comes first."""
     results = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query)
     try:
         vid = first_video_id(http_get(results))
     except Exception:
         log.exception("youtube search failed")
         vid = None
+    _ads.watch()                                  # ads before the video and in the middle of it
+    hwnd = 0 if new else _youtube.window()
+    if hwnd:
+        _win.focus(hwnd)
+    if hwnd and _youtube.search(hwnd, query):
+        if title := _youtube.start(hwnd, vid or ""):
+            return f"Playing {title}." + (" An ad comes first; I'll skip it as soon as it lets me." if _ads.showing(hwnd) else "")
+        return f"Searching YouTube for {query}."
     url = f"https://www.youtube.com/watch?v={vid}" if vid else results
-    _ads.watch()                                  # many videos start with an ad: skip it when it lets us
-    done = f"Playing {query} on YouTube." if vid else f"Here are YouTube results for {query}."
-    if not new:
-        win = _win.find_window("YouTube")
-        if win:
-            if _win.is_browser_tab(win[1]):
-                if navigate_window(win[0], url):
-                    return done
-            elif youtube_app_search(win[0], query):
-                return f"Searching YouTube for {query}. Say 'click' and the title to pick one."
-    open_in_chrome(url)
-    return done
+    if not (hwnd and _win.is_browser_tab(_input.window_title(hwnd)) and navigate_window(hwnd, url)):
+        open_in_chrome(url)
+    return f"Playing {query} on YouTube." if vid else f"Here are YouTube results for {query}."
+
+
+def search_youtube(query: str) -> str:
+    """Show the results, play nothing."""
+    hwnd = _youtube.window()
+    if hwnd:
+        _win.focus(hwnd)
+    if not (hwnd and _youtube.search(hwnd, query)):
+        open_in_chrome("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query))
+    return f"Here are the YouTube results for {query}."
 
 
 def play_on_spotify(query: str) -> str:
@@ -228,6 +224,11 @@ def setup(context: dict) -> list[Tool]:
     def weather_tool(city: str = "") -> str:
         return weather(city, cfg.get("weather_city", ""), cfg.get("units", "metric"))
 
+    if context.get("background") is not None and (cfg.get("skip_ads", True)):
+        async def ad_guard() -> None:             # also for videos the user started
+            _ads.watch()
+        context["background"].append(ad_guard)
+
     async def youtube_tool(query: str, new: bool = False) -> str:
         """Same here: a list of results is not a playing video."""
         out = await asyncio.to_thread(play_on_youtube, query, new)
@@ -255,8 +256,9 @@ def setup(context: dict) -> list[Tool]:
     return [
         tool("open_website", "Open a website by name or URL (reuses an open window; new=true for a new tab).",
              {"site": {"type": "string"}, "new": {"type": "boolean"}})(open_website),
-        tool("play_on_youtube", "Play the first YouTube video for a query, in the open YouTube tab "
-             "(new=true for a new tab).",
+        tool("search_youtube", "Show YouTube's results for a query without playing anything.", {"query": {"type": "string"}})(search_youtube),
+        tool("play_on_youtube", "Play the best YouTube match for a query, in the open YouTube window (new=true for a new tab). "
+             "When the user leaves the choice to you ('any song'), choose a real song they would like and name it here.",
              {"query": {"type": "string"}, "new": {"type": "boolean"}})(youtube_tool),
         tool("skip_ad", "Skip the ad on YouTube now, or as soon as it can be skipped.", {})(_ads.skip_now),
         tool("play_on_spotify", "Find a song, artist or playlist in Spotify and play it.",

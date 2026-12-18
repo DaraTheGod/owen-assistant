@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 from owen.core.safety import Safety, log_action
 from owen.skills import _ads, _input, _player
+from owen.skills._one_reader import one_reader
 
 log = logging.getLogger(__name__)
 
@@ -126,6 +127,7 @@ def _on_desktop(rect: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
     return max(x1, vx), max(y1, vy), min(x2, vx + vw), min(y2, vy + vh)
 
 
+@one_reader
 def read_controls(hwnd: int, area: tuple[int, int, int, int]) -> list[Control]:
     """Every control on screen in the window, including unnamed text fields, in one bulk read."""
     from owen.skills import screen
@@ -285,7 +287,7 @@ def observe() -> View:
     if "youtube" in v.title.lower():
         v.ad = _ads.showing(hwnd)
         if v.ad:
-            _ads.watch(lambda: hwnd)
+            _ads.watch()
     menus: list[Control] = []
     for h in popups(hwnd):
         r = _on_desktop(_window_rect(h))
@@ -967,7 +969,7 @@ async def operate(context: dict, goal: str, **kw: Any) -> str:
             log.error("operator: no model: %s", e)
             out = "I can't reach a model that can see the screen right now."
         if "youtube" in op.view.title.lower():   # a video it started may begin with an ad a moment later
-            _ads.watch(lambda: op.view.hwnd)
+            _ads.watch()
         context["operator_last"] = {"goal": goal, "did": op.did, "question": op.question, "at": time.monotonic()}
         log.info("operator finished after %d actions", len(op.did))
         return out

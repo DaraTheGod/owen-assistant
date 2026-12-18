@@ -90,6 +90,7 @@ voice:
 skills:
   weather_city: ""        # default city for weather; empty = guess from your IP address
   units: metric           # metric (°C, km/h) or imperial (°F, mph)
+  skip_ads: true          # press Skip on YouTube ads, before and in the middle of every video
   show_research: true     # open a browser window where you can watch Owen search and read
   router_fast_path: true  # simple commands (volume, open app, timers...) skip the AI entirely
   # Google Calendar: Settings > your calendar > "Secret address in iCal format". Put the link

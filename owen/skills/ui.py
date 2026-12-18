@@ -14,7 +14,7 @@ import logging
 from ctypes import wintypes
 from typing import Any
 
-from owen.skills import screen, system
+from owen.skills import _input, screen, system
 from owen.skills.base import Tool, tool
 
 log = logging.getLogger(__name__)
@@ -240,6 +240,10 @@ def setup(context: dict) -> list[Tool]:
         query = (query or "").strip()
         if not query:
             return "What should I search for?"
+        from owen.skills import _youtube          # its own search box, at once and without typing
+        front = int(_input.target_window() or 0)
+        if front and "youtube" in _input.window_title(front).lower() and await asyncio.to_thread(_youtube.search, front, query):
+            return f"Here are the results for {query}."
         return await run_task(context, f"In the app or page that is in front now, search for '{query}' with its "
                                        "own search field, and leave the results on the screen.")
 

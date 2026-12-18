@@ -27,7 +27,12 @@ def test_router_search_here():
     m = Router().match("search for dara here")
     assert m and m.tool == "search_in_app" and m.args == {"query": "dara"}
     m = Router().match("search lofi on youtube")
-    assert m and m.tool == "play_on_youtube"
+    assert m and m.tool == "search_youtube" and m.args == {"query": "lofi"}
+    assert Router().match("search youtube for lofi beats").args == {"query": "lofi beats"}
+    for vague in ("play any song", "play some music", "play a song on youtube"):      # the agent chooses one the user likes
+        m = Router().match(vague)
+        assert m is None or m.tool == "media"
+    assert Router().match("play any remix song").tool == "play_on_youtube"
 
 
 async def test_search_in_app_uses_the_operator(monkeypatch):

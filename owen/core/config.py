@@ -77,6 +77,8 @@ def setup_logging(level: int = logging.INFO) -> None:
     import faulthandler
     global _crash_file
     _crash_file = open(DATA / "crash.log", "a", encoding="utf-8")  # noqa: SIM115 - must stay open
-    faulthandler.enable(_crash_file)
+    # Only the thread with the error: Windows reports harmless COM errors this way too, and walking through the frames of
+    # the other threads while they run crashed Owen itself (python312.dll, 2026-12-17 and -18, always in mid-report).
+    faulthandler.enable(_crash_file, all_threads=False)
     for noisy in ("httpx", "httpcore", "openai", "faster_whisper"):
         logging.getLogger(noisy).setLevel(logging.WARNING)

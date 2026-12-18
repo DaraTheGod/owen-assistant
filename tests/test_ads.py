@@ -5,45 +5,49 @@ from owen.llm.router import Router
 from owen.skills import _ads, _operator, system
 
 
-@pytest.fixture
-def player(monkeypatch):
-    """A pretend player: each entry is (ad running, skip button there) for one look; the last one stays."""
-    state = {"looks": [], "n": 0, "pressed": 0, "now": 0.0}
+class Player:
+    """A pretend player: one entry for every look: "video", "ad", "ad+skip", "banner" or "none" (no player)."""
 
-    def at():
-        return state["looks"][min(state["n"], len(state["looks"]) - 1)]
+    def __init__(self, monkeypatch, *looks: str) -> None:
+        self.looks, self.n, self.now, self.done = list(looks), 0, 0.0, []
+        monkeypatch.setattr(_ads, "player", lambda h: None if self.at() == "none" else object())
+        monkeypatch.setattr(_ads, "showing", lambda h: self.at().startswith("ad"))
+        monkeypatch.setattr(_ads, "press_skip", lambda h: self.at() == "ad+skip" and not self.done.append(self.n))
+        monkeypatch.setattr(_ads, "close_banner", lambda h: self.at() == "banner" and not self.done.append("banner"))
+        monkeypatch.setattr(_ads.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(_ads.time, "sleep", self.sleep)
 
-    def press(hwnd):
-        if at()[1]:
-            state["pressed"] += 1
-        return at()[1]
+    def at(self) -> str:
+        return self.looks[min(self.n, len(self.looks) - 1)]
 
-    def sleep(s):
-        state["now"] += s
-        state["n"] += 1
-    monkeypatch.setattr(_ads, "showing", lambda hwnd: at()[0])
-    monkeypatch.setattr(_ads, "press_skip", press)
-    monkeypatch.setattr(_ads.time, "monotonic", lambda: state["now"])
-    monkeypatch.setattr(_ads.time, "sleep", sleep)
-    return state
+    def sleep(self, s: float) -> None:
+        self.now, self.n = self.now + s, self.n + 1
 
-
-def test_waits_for_the_button_and_stays_for_the_second_ad(player) -> None:
-    player["looks"] = [(False, False)] * 3 + [(True, False)] * 6 + [(True, True), (False, False), (False, False),
-                                                                  (True, False), (True, True), (False, False)]
-    assert _ads.wait_out(lambda: 1) == "skipped"
-    assert player["pressed"] == 2
+    def run(self) -> list:
+        _ads.guard(lambda: 1, lambda: self.n >= len(self.looks))
+        return self.done
 
 
-def test_an_ad_without_a_button_plays_to_its_end(player) -> None:
-    player["looks"] = [(True, False)] * 20 + [(False, False)]
-    assert _ads.wait_out(lambda: 1) == "ended"
+def test_two_ads_in_front_and_one_in_the_middle(monkeypatch) -> None:
+    p = Player(monkeypatch, *["video"] * 2, *["ad"] * 8, "ad+skip", *["ad"] * 6, "ad+skip", *["video"] * 500, *["ad"] * 8, "ad+skip", "video")
+    assert p.run() == [10, 17, 526]
 
 
-def test_no_ad_gives_up_quickly(player) -> None:
-    player["looks"] = [(False, False)]
-    assert _ads.wait_out(lambda: 1) == "none"
-    assert player["now"] < 15
+def test_an_ad_without_a_button_is_left_to_end(monkeypatch) -> None:
+    assert Player(monkeypatch, *["ad"] * 30, *["video"] * 5).run() == []
+
+
+def test_the_guard_waits_for_a_video_and_survives_a_closed_one(monkeypatch) -> None:
+    p = Player(monkeypatch, *["none"] * 5, "ad+skip", *["none"] * 20, "video", "ad", "ad+skip")
+    assert p.run() == [5, 28]
+
+
+def test_a_banner_over_the_video_is_closed(monkeypatch) -> None:
+    assert Player(monkeypatch, *["banner"] * 8).run() == ["banner"]
+
+
+def test_the_button_is_not_pressed_again_at_once(monkeypatch) -> None:
+    assert len(Player(monkeypatch, *["ad+skip"] * 3, "video").run()) == 1
 
 
 @pytest.mark.parametrize("text", ["skip the ad", "Skip this ad.", "skip ads", "close the ad"])

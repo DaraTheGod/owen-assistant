@@ -101,6 +101,12 @@ def _click(m: re.Match) -> Match | None:
     return Match("click_on_screen", {"name": name})
 
 
+def _song(q: str) -> Match | None:
+    """"Play any song" names none: the agent knows the user and chooses a real one."""
+    vague = re.fullmatch(r"(me |a |an |any |some |the |good |nice |another |one |random )*(songs?|music|videos?|something|anything|tracks?|playlists?)", q.strip())
+    return None if vague else Match("play_on_youtube", {"query": q})
+
+
 def _email(m: re.Match) -> Match | None:
     to = m.group("to").strip()
     if to.startswith(("my ", "the ", "our ")):
@@ -196,10 +202,12 @@ RULES: list[Rule] = [
      lambda m: Match("play_on_youtube", {"query": m.group("q"), "new": True})),
     (_r(r"(open|launch) (?P<s>.+?) in a new (tab|window)"), lambda m: Match("open_website", {"site": m.group("s"), "new": True})),
     # youtube
-    (_r(r"(play|put on|search) (?P<q>.+?) (on|in|from) youtube"), lambda m: Match("play_on_youtube", {"query": m.group("q")})),
+    (_r(r"(search|look|find)( for| up)? (?P<q>.+?) (on|in|from) youtube|search youtube for (?P<q2>.+)"),
+     lambda m: Match("search_youtube", {"query": m.group("q") or m.group("q2")})),
+    (_r(r"(play|put on) (?P<q>.+?) (on|in|from) youtube"), lambda m: _song(m.group("q"))),
     (_r(r"youtube (?P<q>.+)"), lambda m: Match("play_on_youtube", {"query": m.group("q")})),
     (_r(r"(play|put on) (me )?(a |an |any |some )?(?P<q>.*\b(songs?|music|remix(es)?|playlist|album|track|mix))"),
-     lambda m: Match("play_on_youtube", {"query": m.group("q")})),
+     lambda m: _song(m.group("q"))),
     # search inside the app in front (never Windows search)
     (_r(r"(search|look|find)( for| up)? (?P<q>.+?) (here|in here|in this (app|window|page)|in it|on this (page|app))"),
      lambda m: Match("search_in_app", {"query": m.group("q")})),

@@ -11,6 +11,7 @@ import re
 
 from owen.core.safety import Safety
 from owen.skills import _input
+from owen.skills._one_reader import ANSWER_MS, one_reader
 from owen.skills.base import Tool, tool
 from owen.skills.system import best_match, norm
 
@@ -95,10 +96,15 @@ def _uia():
         pass
     comtypes.client.GetModule("UIAutomationCore.dll")
     from comtypes.gen import UIAutomationClient as UIA
-    auto = comtypes.client.CreateObject(UIA.CUIAutomation, interface=UIA.IUIAutomation)
+    try:                                          # the newer one can give up on a window that doesn't answer
+        auto = comtypes.client.CreateObject(UIA.CUIAutomation8, interface=UIA.IUIAutomation2)
+        auto.TransactionTimeout = ANSWER_MS
+    except Exception:  # noqa: BLE001 - before Windows 8
+        auto = comtypes.client.CreateObject(UIA.CUIAutomation, interface=UIA.IUIAutomation)
     return auto, UIA
 
 
+@one_reader
 def visible_elements() -> list[tuple[str, object]]:
     """(name, element) for named, on-screen elements of the window the user means
     (the front window, skipping Owen's own windows and the terminal it runs in)."""

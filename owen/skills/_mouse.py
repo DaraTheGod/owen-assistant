@@ -12,6 +12,7 @@ from ctypes import wintypes
 from typing import Callable
 
 from owen.skills import _input
+from owen.skills._one_reader import one_reader
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +75,7 @@ class _Look:
     def __init__(self) -> None:
         self._known: dict[int, tuple[list[Rect], list[Rect], list[Rect]]] = {}
 
+    @one_reader
     def _read(self, hwnd: int) -> tuple[list[Rect], list[Rect], list[Rect]]:
         """(things that react, video players, opened menus and lists) of a window."""
         if hwnd in self._known:

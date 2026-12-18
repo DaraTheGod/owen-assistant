@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from owen.skills._one_reader import one_reader
 
 log = logging.getLogger(__name__)
 MAX_TEXT = 200_000
@@ -31,6 +32,7 @@ def read_window(hwnd: int, wait: float = 3.0) -> str:
     return text
 
 
+@one_reader
 def _read(hwnd: int) -> str:
     """The whole text of the biggest document in the window; without one, the names of everything in it."""
     from owen.skills import screen

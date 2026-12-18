@@ -80,7 +80,7 @@ def with_last_step(schemas: list[dict]) -> list[dict]:
 
 # One mouse, one window in front. Quick ones say so when a job is using them; opening something waits for its turn.
 NEEDS_MOUSE = {"scroll", "press_key", "click_on_screen", "zoom", "dictate", "window"}
-NEEDS_FRONT = {"open_app", "open_website", "open_file", "play_on_youtube", "play_on_spotify", "open_telegram_chat",
+NEEDS_FRONT = {"open_app", "open_website", "open_file", "play_on_youtube", "search_youtube", "play_on_spotify", "open_telegram_chat",
                "open_messenger_chat", "open_windows_settings", "web_search", "open_source"}
 
 ConfirmFn = Callable[[str], Awaitable[bool]]

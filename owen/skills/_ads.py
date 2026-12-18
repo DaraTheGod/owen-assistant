@@ -95,7 +95,10 @@ def video_window() -> int:
     from owen.skills import _input, _win
     front = int(_input.target_window() or 0)
     wins = [front] if front and "youtube" in _input.window_title(front).lower() else []
-    wins += [h for h in _win.find_window("YouTube") if h not in wins]
+    found = [(h, t) for h, t in _win.windows()
+             if "youtube" in _win.page_title(t) and not t.lower().endswith(_win.SKIP_MARKS) and h not in wins]
+    found.sort(key=lambda w: not _win.is_browser_tab(w[1]))      # the same order as find_window
+    wins += [h for h, _ in found]
     if len(wins) > 1:
         for h in wins:
             try:

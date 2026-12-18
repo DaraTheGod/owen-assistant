@@ -147,10 +147,14 @@ def test_the_ad_skipper_watches_the_window_with_the_ad(monkeypatch):
     import owen.skills._win as win
     monkeypatch.setattr(inp, "target_window", lambda: 11)
     monkeypatch.setattr(inp, "window_title", lambda h: "YouTube")
-    monkeypatch.setattr(win, "find_window", lambda name: [11, 22])
+    monkeypatch.setattr(win, "windows", lambda: [(11, "YouTube"), (22, "Jar of Love - YouTube - Google Chrome"),
+                                                 (33, "Notes - Notepad")])
     assert _ads.video_window() == 22                 # the app is in front, but the ad plays in the Chrome tab
     monkeypatch.setattr(_ads, "showing", lambda h: False)
     assert _ads.video_window() == 11
+    monkeypatch.setattr(inp, "target_window", lambda: 0)
+    monkeypatch.setattr(win, "windows", lambda: [(33, "Notes - Notepad")])
+    assert _ads.video_window() == 0                  # no YouTube open (2026-12-18: this crashed the ad skipper)
 
 
 def test_video_id():

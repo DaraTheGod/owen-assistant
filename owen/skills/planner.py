@@ -55,7 +55,8 @@ def setup(context: dict) -> list:
           "Get a whole task done on your own: makes a plan, uses every tool (files, web, apps, screen, code), checks the result "
           "and reports back. For anything that needs more than one kind of step, makes something (a document, a list, a folder, a "
           "comparison), or where the user names a result and not the way. Examples: 'find three good laptops and put them in a "
-          "Word file', 'tidy my desktop', 'get my project running and fix it'.",
+          "Word file', 'tidy my desktop', 'get my project running and fix it'. Several separate goals in one request: call do_task "
+          "once per goal in the same answer; they run at the same time (and a big goal splits itself into helpers).",
           {"type": "object", "properties": {
               "goal": {"type": "string", "description": "The complete goal: the result the user wants and every detail they gave"},
               "about": {"type": "string", "description": "What 'it', 'that' or 'the second one' mean, and other facts from the "

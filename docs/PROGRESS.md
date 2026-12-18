@@ -204,6 +204,23 @@ Fixed from these:
   (cream, thick black frame, hard offset shadows, flat yellow/pink/blue blocks, Anton type, a cup, named layer groups),
   98 s, $0.036, check said OK.
 
+## Helpers: one task, many parts at the same time (2026-12-18)
+- User: prefer fast ways over the mouse (APIs, code, MCP), real parallel work like sub-agents, not a queue; any task, any site.
+- Only screen work is one at a time (one mouse: `_operator._lock`); requests already ran side by side.
+- `work_in_parallel` (worker tool, main task only): up to 6 parts, each a full Worker (plan, tools, check) run at the same
+  time. Before each start the free memory is read (`free_gb`, GlobalMemoryStatusEx): a helper starts when 0.8 GB is free
+  beyond a 1.5 GB reserve, or when none is running; starts are 3 s apart so the reading includes the last one's pages.
+  A helper closes its browser tab as soon as it is done; it never writes files or opens apps for show (it returns facts);
+  the main task tidies what helpers opened. Helpers don't hire helpers and don't speak.
+- Owen's browser: a tab per task (`browser.OWNER` ContextVar), so parallel jobs never share a page.
+- Worker prompt: fastest way first - direct tool, then Owen's own browser tools, computer_task only for real screen work;
+  independent parts go to work_in_parallel. do_task: several goals in one request run at once.
+- Live 1 (before the memory/helper fixes) was cut off when the laptop ran low on memory (Claude Code was killed). Its
+  helpers had written 2 note files (moved to the Recycle Bin) and left 3 tabs in the user's Chrome (closed).
+- Live 2: "compare starting prices of the newest iPhone, Galaxy S and Pixel from the makers' sites, in a Notepad note":
+  3 helpers in Owen's browser, done in 88 s; whole task 127 s, $0.027; no files; one unsaved note (closed after with
+  Don't save; the user's 16 restored Notepad tabs untouched).
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.

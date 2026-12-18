@@ -62,6 +62,9 @@ Don't upgrade pip. Don't read or print `.env`. Stop only processes you started.
 - Many at once: each thing asked is a `Request` (`core/request.py`, ContextVar `CURRENT`); after 4 s `app.py` lets it go on in the background. Only the
   conversation loop uses the mic and the voice (`attention` = news or a question waits). `_walk.py` = the research window.
 - Whole goals: `do_task` (`planner.py`) runs the harness in `_worker.py`: facts -> plan -> tools -> check -> finish. `files.py` = file tools.
+  `work_in_parallel` = helpers (sub-workers) at the same time, started only while free memory allows; each task has its own
+  tab in Owen's browser (`browser.OWNER`). `design.py` = `make_design` (SVG by the smart model -> Photopea, self-checked).
+- Live tests: check free memory first (the laptop has 16 GB and little free); close every window and tab a test opened.
 - Voice: `stt.py` local Whisper (instant fixed commands, wake) → `ears.py` cloud model hears the audio + situation; `aec.py` lets the
   user interrupt; `loopback.py` takes music/videos playing here out of the mic; no heavy imports (scipy) on the way to the first word; `tts.py` speaks sentence by sentence. Ctrl+Alt+O stops speech or the current task.
 - The user: `memory/profile.py` reads `PROFILE.md` (private: git-ignored, never in the build). Spoken fixed lines live in `core/phrases.py`,

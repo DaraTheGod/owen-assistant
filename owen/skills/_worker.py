@@ -21,6 +21,32 @@ KEEP = 70_000                                     # characters of working memory
 # Not for use inside a task: it would start itself again, or belongs to the conversation.
 EXCLUDED = {"do_task", "escalate", "create_routine", "learn_skill", "rename_routine", "delete_routine"}
 # Safe to run side by side; everything else goes in order, one pair of hands.
+MAX_HELPERS = 6           # parts one task may hand out; how many run at once is decided by the free memory
+HELPER_GB = 0.8           # room a new helper needs (a busy web page); the laptop always keeps RESERVE_GB free
+RESERVE_GB = 1.5
+SETTLE_S = 3.0            # after a helper starts, wait this long before reading the memory for the next one
+
+
+def free_gb() -> float:
+    """Free memory right now, in GB."""
+    import ctypes
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong), ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+    s = MEMORYSTATUSEX(dwLength=ctypes.sizeof(MEMORYSTATUSEX))
+    try:
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+        return s.ullAvailPhys / 2**30
+    except Exception:  # noqa: BLE001
+        return 4.0
+
+
+def room_for_helper() -> bool:
+    """Is there memory, right now, for one more helper?"""
+    return free_gb() - RESERVE_GB >= HELPER_GB
 TOGETHER = {"look_up", "research", "read_file", "list_folder", "find_files", "find_app", "weather", "todays_events",
             "list_todos", "project_info", "git_status"}
 
@@ -43,6 +69,12 @@ HOW YOU WORK
    for fixes. Don't draw a design together by clicking.
    Use computer_task for things that only exist inside an app or website, and give it one complete sub-goal with every detail
    it needs (it can't see this conversation). Never use computer_task for what a direct tool can do.
+   Fastest way first. The mouse is one for every job and slow, so: a direct tool (files, search, code, make_design,
+   messages, calendar...), else Owen's own browser for any website (browser_open / browser_read / browser_click /
+   browser_type: a tab of its own beside other jobs, no mouse), and computer_task only for what really needs the screen
+   (desktop apps, the owner's own signed-in Chrome, things the browser tools can't reach).
+   Parts that don't need each other's results (several things to find, compare, write or make) go to work_in_parallel,
+   so they are done at the same time; then put their results together.
 5. Read each result critically. "ok" is not proof. If it isn't what the step needed, find the reason and try another way, not
    the same call again. When you learn something that changes the plan, call set_plan again with the new one.
    Stuck, or you don't know how something works in an app? Don't give up and don't ask: look it up (look_up "how to ... in
@@ -86,6 +118,13 @@ FINISH = _schema("finish", "The task is over. Your work is then checked.", {
     "keep": {"type": "array", "items": _S, "description": "Titles (or a clear part) of windows and browser tabs this task opened "
              "that the owner asked to see, hear or use. The others are closed. Empty when they only wanted an answer or a file"}},
     ["answer", "complete", "keep"])
+PARALLEL = _schema("work_in_parallel", "Hand independent parts of this task to helpers that work AT THE SAME TIME, each a full "
+                   "worker like you (plan, tools, check) with its own browser tab. Use it when parts don't need each other's results: "
+                   "research several things, make several files, a design while a document is written. You get every part's result "
+                   "and then combine them. Parts on the screen (computer_task) still take turns with the one mouse.", {
+    "parts": {"type": "array", "maxItems": MAX_HELPERS, "items": {"type": "object", "properties": {
+        "goal": {**_S, "description": "One complete sub-goal with every detail it needs; the helper sees nothing else"}},
+        "required": ["goal"]}}}, ["parts"])
 
 CHECK = """You check the work of an assistant on a Windows laptop. Be strict but fair.
 You get the task, the promised end result and what its tools really returned{picture}. Decide from that evidence only.
@@ -165,9 +204,10 @@ def _declined(results: list[str]) -> bool:
 
 
 class Worker:
-    def __init__(self, context: dict, goal: str, about: str = "", know: Any = None) -> None:
+    def __init__(self, context: dict, goal: str, about: str = "", know: Any = None, parent: "Worker | None" = None) -> None:
         from owen.llm.agent import Agent
         self.ctx, self.goal, self.about, self.llm = context, goal, about, context["llm"]
+        self.parent = parent                      # a helper: its parent tidies up and talks to the owner
         self.know = know or facts
         self.tools = ToolRegistry()
         for name, t in (getattr(context.get("tools"), "tools", {}) or {}).items():
@@ -186,6 +226,7 @@ class Worker:
         self.mine: set[int] = set()               # windows that came up while this task was opening something
         self.opening: tuple[float, set[int]] | None = None     # when, and what was open just before
         self.my_tabs: dict[tuple, str] = {}       # browser tabs this task opened in windows that were already open
+        self.kept: list[str] = []                 # what its finish asked to keep open
 
     async def _progress(self, text: str) -> None:
         print(f"  · {text}", flush=True)
@@ -205,7 +246,16 @@ class Worker:
                                   "addition or a change: keep the rest, update the plan and change what you made (the same file, not a "
                                   "second one)."})
         self.question, self.checks = "", 0
-        schemas = [SET_PLAN, *self.tools.schemas(), ASK, FINISH]
+        from owen.skills import browser
+        tab = browser.OWNER.set(f"task-{id(self)}")    # its own tab in Owen's browser
+        try:
+            return await self._rounds()
+        finally:
+            browser.OWNER.reset(tab)
+
+    async def _rounds(self) -> str:
+        helpers = [PARALLEL] if self.parent is None else []      # helpers don't hire helpers
+        schemas = [SET_PLAN, *self.tools.schemas(), *helpers, ASK, FINISH]
         start, idle = time.monotonic(), 0
         for _ in range(MAX_ROUNDS):
             if time.monotonic() - start > MAX_SECONDS:
@@ -269,9 +319,12 @@ class Worker:
             return "Asked."
         if name == "finish":
             end = await self._finish(str(args.get("answer") or "Done."), args.get("complete") is not False)
-            if end.startswith("END "):
-                await asyncio.to_thread(self._tidy, [str(t) for t in args.get("keep") or []])
+            self.kept = [str(t) for t in args.get("keep") or []]
+            if end.startswith("END ") and self.parent is None:
+                await asyncio.to_thread(self._tidy, self.kept)
             return end
+        if name == "work_in_parallel" and self.parent is None:
+            return await self._parallel(args.get("parts") or [])
         key = f"{name} {json.dumps(args, sort_keys=True)}"
         self.calls[key] = self.calls.get(key, 0) + 1
         if self.calls[key] > 3:
@@ -298,6 +351,71 @@ class Worker:
             got += "\n(You made this same call before. If it didn't help then, do something else.)"
         return got
 
+    async def _parallel(self, parts: list) -> str:
+        """Helpers, each a worker of its own, all at the same time. Whatever they open is this task's to tidy."""
+        goals = [str(p.get("goal") if isinstance(p, dict) else p).strip() for p in parts][:MAX_HELPERS]
+        goals = [g for g in goals if g]
+        if not goals:
+            return "Error: give the parts, each with a complete goal."
+        about = (f"You are a helper on one part of a bigger task: {self.goal}\nOther helpers do the other parts at the same "
+                 "time and the main task puts everything together. Do only your part and give everything you found in your "
+                 "finish answer (facts, numbers, sources). Don't write files, notes or documents and don't open apps to show "
+                 "results unless your part's goal itself is to make that thing. Use the browser tools (Owen's own browser), "
+                 "not the owner's Chrome, for websites. Keep nothing open that the owner didn't ask to see.")
+        helpers = [Worker(self.ctx, g, about, know=self.know, parent=self) for g in goals]
+        print(f"  ⇉ {len(helpers)} helpers, as many at once as the free memory allows: "
+              + " | ".join(g[:50] for g in goals), flush=True)
+        log.info("task: %d helpers (%.1f GB free): %s", len(helpers), free_gb(), " | ".join(g[:60] for g in goals))
+        t = time.monotonic()
+        gate, running, last = asyncio.Condition(), [0], [0.0]
+
+        async def start() -> None:
+            """Wait for room. The memory is read right before each start, once the last helper's pages had time to
+            load, and again whenever a helper ends. With none running, one always starts, so the work goes on."""
+            async with gate:
+                while running[0] and (time.monotonic() - last[0] < SETTLE_S
+                                      or not await asyncio.to_thread(room_for_helper)):
+                    try:
+                        await asyncio.wait_for(gate.wait(), SETTLE_S)
+                    except asyncio.TimeoutError:
+                        pass
+                running[0] += 1
+                last[0] = time.monotonic()
+
+        async def one(h: Worker) -> str:
+            await start()
+            try:
+                return await h.run()
+            except Exception as e:  # noqa: BLE001 - one helper failing must not stop the others
+                log.exception("helper failed")
+                return f"This part failed ({type(e).__name__})."
+            finally:
+                await h._close_tab()              # done: give its memory back at once
+                async with gate:
+                    running[0] -= 1
+                    gate.notify_all()
+        results = await asyncio.gather(*(one(h) for h in helpers))
+        for h in helpers:
+            self.mine |= h.mine
+            self.my_tabs.update(h.my_tabs)
+            self.screen = self.screen or h.screen
+        log.info("task: helpers done in %.0fs", time.monotonic() - t)
+        report = "\n".join(f"Part {i} ({g[:80]}): {r}" + (f"\n  (it kept open: {', '.join(h.kept)})" if h.kept else "")
+                           for i, (g, r, h) in enumerate(zip(goals, results, helpers), 1))
+        self.evidence.append(f"work_in_parallel -> {report[:4000]}")
+        return report + "\nCombine these into the result now. A part that asks a question: ask the owner with ask_user."
+
+    async def _close_tab(self) -> None:
+        """A helper's tab in Owen's browser, closed when it is done (unless it kept something to show)."""
+        from owen.skills import browser
+        page = browser._browser._pages.get(f"task-{id(self)}")
+        if page is None or self.kept:
+            return
+        try:
+            await page.close()
+        except Exception as e:  # noqa: BLE001
+            log.debug("helper tab: %s", e)
+
     async def _set_plan(self, a: dict) -> str:
         steps = [{"step": str(s.get("step") or "").strip(), "status": s.get("status") or "todo"}
                  for s in a.get("steps") or [] if isinstance(s, dict) and s.get("step")]
@@ -314,7 +432,7 @@ class Worker:
             for s in (s for s in steps if s not in before and s["status"] == "done"):
                 print(f"  [x] {s['step']}", flush=True)
         say, notify = str(a.get("say") or "").strip(), self.ctx.get("notify")
-        if first and say and notify is not None:
+        if first and say and notify is not None and self.parent is None:
             await notify(say)
         return "Plan noted. Go on."
 

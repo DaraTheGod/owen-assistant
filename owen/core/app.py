@@ -151,7 +151,7 @@ def decides_sound(tools: list[tuple[str, dict]]) -> bool:
 
 
 SILENT_TOOLS = frozenset({
-    "open_app", "open_website", "media", "volume", "brightness", "scroll", "press_key", "window",
+    "open_app", "open_website", "media", "volume", "brightness", "scroll", "press_key", "window", "arrange_windows", "swap_windows",
     "play_on_spotify", "play_on_youtube", "search_youtube", "skip_ad", "zoom", "dark_mode", "quick_setting", "browser_open",
 })
 # Fast-path tools whose commands have a fixed wording, so Whisper alone is reliable and instant.

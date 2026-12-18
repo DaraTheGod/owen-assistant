@@ -100,6 +100,24 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 - `tts.speak`: if playback fails halfway, the offline voice no longer repeats the sentence already heard.
 - Tests: `tests/test_talk_over.py`.
 
+## Apps open once, and windows go where the user says (2026-12-18)
+- **Seen in the log (11:20):** "open the YouTube app" left the YouTube tab in the browser; "close the browser and open the YouTube app"
+  closed Chrome by stopping every chrome.exe. The YouTube app runs inside chrome.exe, so it closed too and was opened again.
+- `skills/_apps.py` knows which open window is which app: by its program, and installed web apps / Store apps by their title. A web app
+  is a browser window without " - Google Chrome" at the end. "The browser" means only real browser windows.
+- `open_app`: already open → put in front, never a second copy. Asking for the app of a site (YouTube, Gmail, ...) closes that site's
+  browser tabs, also ones behind other tabs (the tab's own X, read through UIA). `open_website` and YouTube playing/searching use the app
+  when it is installed (open or not), a browser tab only without it.
+- `close_app`: closes windows like their X button (an app may still ask to save); a program is stopped only when it has no window.
+  Never for the browser, whose processes also run the web apps.
+- `skills/_layout.py` + tools `window` (now for a named app too: minimize, full screen, restore, close, halves, quarters, middle),
+  `arrange_windows` (2 = left | right, 3 = left | two right, 4 = corners, or the places named), `swap_windows` (left <-> right or any two).
+  Exact placement over the work area with the invisible border measured; apps not open are opened first. Fast-path phrases in
+  `router.LAYOUT_RULES` ("put Spotify and VS Code side by side", "swap the windows", "move Chrome to the top right corner").
+- Live, on windows the test opened (Paint, Notepad) and a Chrome window of its own: open twice = 1 window; left/right, swap, two corners,
+  full screen, minimize, restore all as asked; a GitHub tab behind another tab closed alone; closing the browser left the YouTube app
+  playing. Tests: `tests/test_windows.py`.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.

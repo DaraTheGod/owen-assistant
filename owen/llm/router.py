@@ -239,6 +239,65 @@ RULES: list[Rule] = [
 ]
 
 
+# ---------------------------------------------------------------- windows: where they sit
+_IT = r"(it|this|that|this one|this window|that window|the window|the app|this app|everything)"
+_SPOT = r"(?P<w>((the )?(top|bottom|upper|lower|buttom) ?(left|right)|(the )?(left|right) ?(top|bottom|upper|lower)|(the )?(left|right|top|bottom|middle|center|centre))( side| half| corner| part)?( of the screen)?)"
+_VIDEO = re.compile(r"\b(video|movie|film|clip)\b")
+
+
+def _app(name: str | None) -> str:
+    name = (name or "").strip()
+    name = re.sub(r"^(me|us) ", "", name)
+    return "" if not name or re.fullmatch(_IT, name) else re.sub(r"^(the|my) ", "", name)
+
+
+def _apps(text: str) -> list[str]:
+    return [a for a in (_app(p) for p in re.split(r",\s*|\s+and\s+|\s*&\s*", text)) if a]
+
+
+def _show(m: re.Match, action: str) -> Match | None:
+    app = _app(m.group("a"))
+    if action == "maximize" and _VIDEO.search(app):
+        return None                                # a video's own full screen: the agent presses it in the player
+    return Match("window", {"action": action, **({"app": app} if app else {})})
+
+
+LAYOUT_RULES: list[Rule] = [
+    (_r(r"(minimi[sz]e|hide) (?P<a>.{1,40}?)( app| window)?|(minimi[sz]e)( (?P<a2>it|this|the window))?"),
+     lambda m: Match("window", {"action": "minimize", **({"app": _app(m.group("a"))} if _app(m.group("a")) else {})})),
+    (_r(r"(maximi[sz]e|restore|un-?minimi[sz]e) (?P<a>.{1,40}?)( app| window)?|(?P<b>maximi[sz]e|restore)"),
+     lambda m: _show(m, "restore" if (m.group(1) or m.group("b") or "").startswith(("restore", "un")) else "maximize")),
+    (_r(r"(make|put|set|turn|go|show) (?P<a>.{1,40}?) (to |in |into )?(full ?screen|fullscreen|maximi[sz]ed|bigger|big)( mode)?|"
+        r"(go )?full ?screen( mode)?( (?P<a2>.{1,40}))?"),
+     lambda m: _show(_Alias(m, "a2"), "maximize")),
+    (_r(r"(put |place |move )?(?P<a>.{1,40}?) (on|to|at) (the )?left( side)?,? and (?P<b>.{1,40}?) (on|to|at) (the )?right( side)?"),
+     lambda m: Match("arrange_windows", {"apps": [_app(m.group("a")), _app(m.group("b"))], "places": ["left", "right"]})
+     if _app(m.group("a")) and _app(m.group("b")) else None),
+    (_r(r"(put|move|snap|place|drag|send|throw|stick) (?P<a>.{1,40}?) (to|on|at|in|into|over to) " + _SPOT),
+     lambda m: Match("window", {"action": m.group("w"), **({"app": _app(m.group("a"))} if _app(m.group("a")) else {})})),
+    (_r(r"(swap|switch|exchange|flip|change|reverse) (the )?(windows|apps|sides|positions|places|screens|"
+        r"left and right|right and left)( around| over)?( positions| places| sides)?"),
+     lambda m: Match("swap_windows", {})),
+    (_r(r"(swap|switch|exchange|flip) (the positions of |places of )?(?P<a>.{1,40}?) (and|with) (?P<b>.{1,40}?)( around| positions| places| sides)?"),
+     lambda m: Match("swap_windows", {"first": _app(m.group("a")), "second": _app(m.group("b"))})),
+    (_r(r"(put|place|arrange|show|open|set|have) (?P<l>.{3,120}?) (side by side|next to each other|"
+        r"(on |in )?(a )?split ?screen|(in |into )?(the |four )*(corners|quarters|a grid|four parts|4 parts))"),
+     lambda m: Match("arrange_windows", {"apps": _apps(m.group("l"))}) if len(_apps(m.group("l"))) >= 2 else None),
+    (_r(r"split (the )?screen (between|with|for|into) (?P<l>.{3,120})"),
+     lambda m: Match("arrange_windows", {"apps": _apps(m.group("l"))}) if len(_apps(m.group("l"))) >= 2 else None),
+]
+
+
+class _Alias:
+    """A match whose app is in one of two groups."""
+
+    def __init__(self, m: re.Match, other: str) -> None:
+        self.m, self.other = m, other
+
+    def group(self, name: str) -> str | None:
+        return self.m.group(name) or (self.m.group(self.other) if name == "a" else None)
+
+
 class Router:
     def __init__(self, available: Callable[[str], bool] = lambda name: True, enabled: bool = True):
         self.available = available
@@ -248,6 +307,13 @@ class Router:
         if not self.enabled:
             return None
         t = clean(text)
+        if t and " then " not in t:               # "Spotify and Chrome side by side" is one request, not two
+            for pattern, build in LAYOUT_RULES:
+                if m := pattern.match(t):
+                    result = build(m)
+                    if result and self.available(result.tool):
+                        return result
+                    break
         if not t or " and " in t or " then " in t:  # compound requests go to the agent
             return None
         for pattern, build in RULES:

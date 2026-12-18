@@ -68,6 +68,11 @@ def site_key(site: str) -> str:
 def open_website(site: str, new: bool = False, prefer_app: bool = True) -> str:
     key = site_key(site)
     known = key in SITES
+    if known and prefer_app and not new:      # the app is open already: that, not a tab
+        from owen.skills import _apps
+        if found := _apps.find(key):
+            _win.focus(found[0].hwnd)
+            return f"Switching to {_apps.label(found[0])}."
     if known and not new:  # reuse a window that already shows it
         win = _win.find_window(TITLES.get(key, key))
         if win and _win.focus(win[0]):
@@ -108,7 +113,7 @@ def play_on_youtube(query: str, new: bool = False) -> str:
         log.exception("youtube search failed")
         vid = None
     _ads.watch()                                  # ads before the video and in the middle of it
-    hwnd = 0 if new else _youtube.window()
+    hwnd = 0 if new else (_youtube.window() or _youtube_app())
     if hwnd:
         _win.focus(hwnd)
     if hwnd and _youtube.search(hwnd, query):
@@ -121,9 +126,27 @@ def play_on_youtube(query: str, new: bool = False) -> str:
     return f"Playing {query} on YouTube." if vid else f"Here are YouTube results for {query}."
 
 
+def _youtube_app(seconds: float = 12) -> int:
+    """No YouTube open: start the YouTube app when it is installed (the user prefers it to a browser tab). Its window."""
+    from owen.skills import _apps
+    from owen.skills.system import open_installed_app
+    try:
+        if not open_installed_app("youtube"):
+            return 0
+    except Exception:  # noqa: BLE001
+        log.exception("youtube app")
+        return 0
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(0.4)
+        if found := _apps.find("youtube"):
+            return found[0].hwnd
+    return 0
+
+
 def search_youtube(query: str) -> str:
     """Show the results, play nothing."""
-    hwnd = _youtube.window()
+    hwnd = _youtube.window() or _youtube_app()
     if hwnd:
         _win.focus(hwnd)
     if not (hwnd and _youtube.search(hwnd, query)):

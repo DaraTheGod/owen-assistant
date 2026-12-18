@@ -1,6 +1,7 @@
 """Laptop control: display, quick settings, windows, "why is it slow", tidy-up, screenshots."""
 from __future__ import annotations
 
+import ctypes
 import datetime as dt
 import logging
 import os
@@ -96,19 +97,105 @@ WINDOW_ALIASES = {"snap left": "left", "snap right": "right", "max": "maximize",
                   "other screen": "other monitor", "next monitor": "other monitor"}
 
 
-def window(action: str) -> str:
-    a = action.lower().strip()
+def _window_of(app: str) -> tuple[int, str]:
+    """The window of the named app (opened first if it isn't), else the one the user is looking at. (hwnd, name)"""
+    from owen.skills import _apps, system
+    if not app.strip():
+        h = _input.target_window()
+        found = next((w for w in _apps.open_windows() if w.hwnd == h), None)
+        return h, _apps.label(found) if found else "The window"
+    if found := _apps.find(app):
+        return found[0].hwnd, _apps.label(found[0])
+    said = system.open_app(_apps.clean_name(app))
+    if said.startswith("I can't"):
+        return 0, said
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        time.sleep(0.4)
+        if found := _apps.find(app):
+            time.sleep(0.6)                       # its window is there a moment before it can be moved
+            return found[0].hwnd, _apps.label(found[0])
+    return 0, f"{app} didn't open a window."
+
+
+def _where(s: str) -> str:
+    return {"full": "full screen", "center": "in the middle"}.get(s, "on the " + s.replace("-", " "))
+
+
+def window(action: str, app: str = "") -> str:
+    """Minimize, maximize / full screen, restore, close, or put a window in a half or a quarter of the screen."""
+    from owen.skills import _layout
+    a = action.lower().strip().replace("_", " ")
     a = WINDOW_ALIASES.get(a, a)
-    keys = WINDOW_KEYS.get(a)
-    if not keys:
-        return f"Window actions I know: {', '.join(WINDOW_KEYS)}."
-    if a not in ("desktop",):
-        hwnd = _input.target_window()
-        if hwnd:
-            _input.focus_window(hwnd)
+    if a in ("switch", "desktop", "other monitor"):
+        if a != "desktop" and (h := _window_of(app)[0]):
+            _input.focus_window(h)
             time.sleep(0.15)
-    _input.hotkey(*keys)
-    return "Done."
+        _input.hotkey(*WINDOW_KEYS[a])
+        return "Done."
+    if a in ("full screen", "fullscreen", "maximise", "bigger", "make it big"):
+        a = "maximize"
+    where = None if a in ("minimize", "maximize", "restore", "close") else _layout.spot(a)
+    if a not in ("minimize", "maximize", "restore", "close") and not where:
+        return ("I can minimize, maximize (full screen), restore or close a window, or put it on the left, right, top, "
+                "bottom, in a corner (top left, bottom right, ...) or in the middle.")
+    hwnd, name = _window_of(app)
+    if not hwnd:
+        return name
+    if a == "close":
+        ctypes.windll.user32.PostMessageW(hwnd, 0x10, 0, 0)     # like its X button: it may still ask to save
+        return f"Closing {name}."
+    if a == "minimize":
+        _layout.show(hwnd, "minimize")
+        return f"{name} is minimized."
+    if a in ("maximize", "restore"):
+        _layout.show(hwnd, a)
+        _input.focus_window(hwnd)
+        return f"{name} is {'full screen' if a == 'maximize' else 'back to its normal size'}."
+    _layout.place(hwnd, where)
+    _input.focus_window(hwnd)
+    return f"{name} is {_where(where)}."
+
+
+def arrange_windows(apps: list[str], places: list[str] | None = None) -> str:
+    """Two to four apps next to each other: 2 = left | right, 3 = left | two on the right, 4 = the four corners."""
+    from owen.skills import _layout
+    apps = [a for a in apps if a and a.strip()][:4]
+    if not apps:
+        return "Sorry, which apps should I put next to each other?"
+    spots = [_layout.spot(p) or "" for p in (places or [])]
+    if len(spots) != len(apps) or not all(spots) or len(set(spots)) != len(spots):
+        spots = _layout.LAYOUTS[len(apps)]
+    found = [_window_of(a) for a in apps]
+    if missing := [n for h, n in found if not h]:
+        return " ".join(missing)
+    _layout.arrange([h for h, _ in found], spots)
+    for h, _ in reversed(found):
+        _input.focus_window(h)
+    parts = [f"{n} {_where(s)}" for (_, n), s in zip(found, spots)]
+    return (", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0]) + "."
+
+
+def swap_windows(first: str = "", second: str = "") -> str:
+    """Two windows take each other's places. Without names: the two in front (e.g. left and right swap)."""
+    from owen.skills import _apps, _layout
+    if first and second:
+        a, b = _window_of(first), _window_of(second)
+    else:
+        front = [w for w in _apps.open_windows()
+                 if _layout.resizable(w.hwnd) and not ctypes.windll.user32.IsIconic(w.hwnd)]
+        if first:
+            a = _window_of(first)
+            other = next((w for w in front if w.hwnd != a[0]), None)
+            b = (other.hwnd, _apps.label(other)) if other else (0, "I can't find another window to swap with.")
+        elif len(front) >= 2:
+            a, b = (front[0].hwnd, _apps.label(front[0])), (front[1].hwnd, _apps.label(front[1]))
+        else:
+            return "I can't swap: only one window is open."
+    if not a[0] or not b[0]:
+        return a[1] if not a[0] else b[1]
+    _layout.swap(a[0], b[0])
+    return f"Swapped: {a[1]} is {_where(_layout.where_is(a[0]))}, {b[1]} {_where(_layout.where_is(b[0]))}."
 
 
 # ---------------------------------------------------------------- health
@@ -242,8 +329,14 @@ def setup(context: dict) -> list[Tool]:
     async def t_quick(name: str) -> str:
         return await asyncio.to_thread(quick_setting, name)
 
-    async def t_window(action: str) -> str:
-        return await asyncio.to_thread(window, action)
+    async def t_window(action: str, app: str = "") -> str:
+        return await asyncio.to_thread(window, action, app)
+
+    async def t_arrange(apps: list[str], places: list[str] | None = None) -> str:
+        return await asyncio.to_thread(arrange_windows, apps, places)
+
+    async def t_swap(first: str = "", second: str = "") -> str:
+        return await asyncio.to_thread(swap_windows, first, second)
 
     async def t_slow() -> str:
         return await asyncio.to_thread(why_slow)
@@ -281,9 +374,20 @@ def setup(context: dict) -> list[Tool]:
         tool("quick_setting", "Open the switch for wifi, bluetooth, night light, do not disturb, "
              "airplane mode, display or updates.",
              {"name": {"type": "string"}})(t_quick),
-        tool("window", "Act on the current window: left, right, maximize, minimize, switch, desktop, "
-             "other monitor, close.", {"action": {"type": "string"}}, safety=Safety.NOTIFY,
-             describe=lambda a: f"Window: {a.get('action', '')}.")(t_window),
+        tool("window", "Place one window: minimize, maximize (= full screen), restore, close, or put it on the left / right / "
+             "top / bottom half, in a corner (top left, top right, bottom left, bottom right) or in the middle; also "
+             "switch, desktop, other monitor. app = which app (it is opened first if needed); empty = the one in front.",
+             {"action": {"type": "string"}, "app": {"type": "string"}}, safety=Safety.NOTIFY,
+             describe=lambda a: f"Window: {a.get('action', '')} {a.get('app', '')}".strip() + ".")(t_window),
+        tool("arrange_windows", "Put 2 to 4 apps next to each other on the screen (split screen), in the order named: "
+             "2 = left and right, 3 = left plus two on the right, 4 = the four corners. places (optional, one per app) "
+             "chooses: left, right, top, bottom, top left, top right, bottom left, bottom right. Apps not open are opened.",
+             {"apps": {"type": "array", "items": {"type": "string"}},
+              "places": {"type": "array", "items": {"type": "string"}}}, safety=Safety.NOTIFY,
+             describe=lambda a: "Arranging " + ", ".join(a.get("apps") or []) + ".")(t_arrange),
+        tool("swap_windows", "Two windows trade places (left <-> right, or any two). No names = the two windows in front.",
+             {"first": {"type": "string"}, "second": {"type": "string"}}, safety=Safety.NOTIFY,
+             describe=lambda a: "Swapping the windows.")(t_swap),
         tool("why_is_laptop_slow", "Check CPU, memory, disk and the heaviest programs.")(t_slow),
         tool("sort_downloads", "Tidy a folder (default Downloads) into kind sub-folders. Moves only.",
              {"folder": {"type": "string"}}, safety=Safety.NOTIFY,

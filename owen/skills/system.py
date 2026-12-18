@@ -200,6 +200,31 @@ def open_installed_app(name: str) -> str | None:
 
 
 def open_app(name: str) -> str:
+    """Open an app; when it is open already, put it in front. Asking for the app of a site (the YouTube app) closes that
+    site's tabs in the browser: the user chose the app instead."""
+    from owen.skills import _apps
+    name = re.sub(r"^(the|my)\s+|\s+(app|application|desktop app)$", "", name.strip(), flags=re.I).strip() or name
+    if found := _apps.find(name):
+        w = found[0]
+        _input.focus_window(w.hwnd)
+        return f"{_apps.label(w)} is already open; it's in front now." + _closed_tabs(name, w)
+    said = _launch_app(name)
+    return said + (_closed_tabs(name) if said.startswith("Opening") else "")
+
+
+def _closed_tabs(name: str, app: object | None = None) -> str:
+    from owen.skills import _apps
+    from owen.skills.web import SITES, site_key
+    key = site_key(_apps.clean_name(name))
+    if key not in SITES or (app is not None and not getattr(app, "web_app", False)):
+        return ""
+    n = _apps.close_site_tabs(key)
+    if app is not None and n:
+        _input.focus_window(app.hwnd)             # closing a tab may have brought the browser up
+    return f" I closed the {name} tab{'s' if n > 1 else ''} in the browser." if n else ""
+
+
+def _launch_app(name: str) -> str:
     name = SPOKEN_NAMES.get(name.strip().lower(), name)
     key = name.strip().lower()
     if key in ALIASES:
@@ -230,6 +255,26 @@ def open_app(name: str) -> str:
 
 
 def close_app(name: str) -> str:
+    """Close its windows the way the X button does (it may still ask to save). Only with no window left to close is the
+    program stopped. "The browser" is the browser's windows only: installed web apps like YouTube stay open."""
+    from owen.skills import _apps
+    if wins := _apps.find(name):
+        import ctypes
+        u = ctypes.windll.user32
+        for w in wins:
+            u.PostMessageW(w.hwnd, 0x10, 0, 0)    # WM_CLOSE
+        end = time.monotonic() + 3
+        while time.monotonic() < end and any(u.IsWindowVisible(w.hwnd) for w in wins):
+            time.sleep(0.2)
+        nice = _apps.label(wins[0])
+        if any(u.IsWindowVisible(w.hwnd) for w in wins):
+            return f"{nice} didn't close; it may be asking whether to save something."
+        return f"Closed {nice}."
+    if _apps.clean_name(name) in _apps.BROWSER_NAMES:
+        return "There is no browser window open."  # its processes also run the installed web apps: never stop them
+    from owen.skills.web import SITES, site_key
+    if site_key(_apps.clean_name(name)) in SITES and (n := _apps.close_site_tabs(site_key(_apps.clean_name(name)))):
+        return f"Closed the {name} tab{'s' if n > 1 else ''}."
     key = name.strip().lower()
     targets = PROCESS_NAMES.get(key) or [norm(name)]
     killed = 0

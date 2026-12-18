@@ -112,5 +112,9 @@ def _playing_title(hwnd: int, link_name: str) -> str:
 
 
 def window() -> int:
+    """The YouTube app if it is open (the user prefers it), else a browser window showing YouTube."""
+    from owen.skills import _apps
+    if app := _apps.find("youtube"):
+        return app[0].hwnd
     found = _win.find_window("YouTube")
     return found[0] if found else 0

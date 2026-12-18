@@ -44,6 +44,8 @@ def test_open_website_prefers_installed_app(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(system, "open_installed_app", lambda n: "YouTube" if n == "youtube" else None)
     monkeypatch.setattr(web, "open_in_chrome", lambda url, new_window=False: opened.append(url))
     monkeypatch.setattr(web._win, "find_window", lambda part, wins=None: None)
+    from owen.skills import _apps
+    monkeypatch.setattr(_apps, "open_windows", lambda: [])           # the real laptop may have YouTube open
     assert web.open_website("youtube") == "Opening YouTube."
     assert opened == []
     assert web.open_website("github") == "Opening github."

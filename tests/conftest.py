@@ -53,3 +53,14 @@ def no_real_players(monkeypatch):
     """Tests never touch what the user is listening to."""
     from owen.skills import _player
     monkeypatch.setattr(_player, "_run", lambda job, default: default)
+
+
+@pytest.fixture(autouse=True)
+def no_real_windows(monkeypatch):
+    """Tests never find, focus or type into the user's real windows (a test once searched in their YouTube).
+    A test that needs a window patches these itself."""
+    from owen.skills import _input
+    monkeypatch.setattr(_input, "target_window", lambda: 0)
+    monkeypatch.setattr(_input, "foreground", lambda: 0)
+    monkeypatch.setattr(_input, "focus_window", lambda hwnd: False)
+    monkeypatch.setattr(_input, "_send", lambda *events: True)

@@ -548,13 +548,16 @@ position and text in any language. Then call the next action. After it you get a
   enter, or click an empty spot of the canvas with the selection tool, to set it down first. To colour an area (leaves,
   a trunk, a sun), never hatch it with many thin strokes: draw a closed outline or shape, then choose the fill tool and
   colour and click inside it (or give the shape a solid fill). For thick lines pick a bigger size first. Text: the
-  text tool, click where it goes, type, then click outside it to set it down. Look at every result; undo with ctrl+z.
+  text tool, set its size and colour first, click where it goes, type, then set it down (click outside it, or the
+  app's confirm/tick button). Then check the words really show on the canvas, big enough and in the right place. Look at every result; undo
+  with ctrl+z.
 - A play button is a switch: pressing it, or another play button, again STOPS the music. The SOUND line tells what is
   really playing; the picture may lag behind. When the right thing plays, finish; don't press play again.
 - Before you click, be sure the control does what this step needs: read its name and its place (a button in a song's row is
   for that song, the bar at the bottom is for what plays now). If two look alike, take the one next to the thing you want.
 - If an action changed nothing, don't repeat it: try another control, a shortcut, scrolling, or wait.
-- Close popups, ads and cookie banners that are in the way (reject optional cookies).
+- Close popups, ads and cookie banners that are in the way (reject optional cookies). Close an ad only with its own X or
+  close button, and only when it covers what you need: never click the ad itself (that opens the advertiser's site).
 - A video may start with an ad (an advertiser's name or link, "sponsored", a skip button or countdown on the player).
   The video itself is then already chosen: playing it counts as done, and "next" would leave it. To change a setting of
   the video, get past the ad first: click its skip button, or wait a few seconds until there is one.

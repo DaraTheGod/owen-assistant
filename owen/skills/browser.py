@@ -90,7 +90,8 @@ class Browser:
             if self._pw is None:
                 self._pw = await async_playwright().start()
             self.profile.mkdir(parents=True, exist_ok=True)
-            kw: dict[str, Any] = {"headless": False, "accept_downloads": True, "no_viewport": True}
+            # chromium_sandbox: Playwright turns Chrome's sandbox off unless asked; pages Owen opens are untrusted.
+            kw: dict[str, Any] = {"headless": False, "accept_downloads": True, "no_viewport": True, "chromium_sandbox": True}
             if _win.chrome_path():
                 kw["channel"] = "chrome"       # your installed Chrome, with Owen's own profile
             self._ctx = await self._pw.chromium.launch_persistent_context(str(self.profile), **kw)

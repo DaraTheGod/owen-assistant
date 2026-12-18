@@ -169,10 +169,20 @@ Fixed from these:
   only accepts a fuzzy match when every word said is in the name. Model errors now log the provider's reason.
 - Second run: 36 s, $0.003, clean document (bold centered title, three bullets), left unsaved for review; closed after with Don't save.
 
+## Photopea poster, live; browser sandbox; tests kept off real windows (2026-12-18)
+- Poster ("dark blue, 'Owen Test' in big white letters, don't save"): first run 249 s, $0.039, not done (clicked the
+  'Advertisement' panel 5 times, text layer invisible, then asked about a 'Delete' and the test said no). Prompt: close an ad
+  only with its own X, never click the ad; text = size and colour first, set it down, check it shows. Second run: 57 s,
+  $0.008, right (checked on the picture).
+- Owen's browser ran with `--no-sandbox` (Playwright's default): now `chromium_sandbox=True`; checked it starts and loads pages.
+- A test (`search_in_app`) used the real window in front; it was the user's YouTube tab, and it searched "Cambodia" there.
+  Undone with the tab's Back button. Now `tests/conftest.py` patches `_input.target_window/foreground/focus_window/_send`
+  for every test, so no test can reach a real window or send real keys.
+- Zoom and "stuck, then look up how" not run live: the user was at the laptop; zoom has unit tests.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
-   - Goals to run next: a poster with Photopea (Photoshop is not installed; a first try ran out of rounds).
      Close every window after each live test: the laptop has little free memory.
    - MCP servers as extra tools: small stdio client (no new package), read-only tools free, the rest asks first. Ask the user which.
    - Music/video understanding and live screen text: ask the user first (cost, privacy).
@@ -180,7 +190,7 @@ Fixed from these:
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **ef74f42** (2026-12-18). Local, not pushed: the tab-closing and Word commits after it.
+- Pushed up to: **ef74f42** (2026-12-18). Local, not pushed: the tab-closing, Word and Photopea/sandbox commits after it.
 
 ## Known issues / notes
 - Music and videos: `voice/over_media.py` looks for the name every 0.7 s while a player is on (local Whisper with "Owen" as hint),

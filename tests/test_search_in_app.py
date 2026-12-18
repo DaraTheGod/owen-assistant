@@ -42,6 +42,7 @@ async def test_search_in_app_uses_the_operator(monkeypatch):
         goals.append(goal)
         return "ok"
     monkeypatch.setattr(ui, "run_task", fake)
+    monkeypatch.setattr(ui._input, "target_window", lambda: 0)     # never the real window in front (it may be YouTube)
     t = next(t for t in ui.setup({}) if t.name == "search_in_app")
     assert await t.run({"query": "Cambodia"}) == "ok" and "Cambodia" in goals[0]
     assert (await t.run({"query": " "})).endswith("?") and len(goals) == 1

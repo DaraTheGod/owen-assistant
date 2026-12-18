@@ -1,0 +1,283 @@
+"""Designs made exactly: the smart model writes the whole design as an SVG, and Owen opens it in Photopea, where every
+shape and every line of text is its own editable layer. Much better than clicking a design together on the screen."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import re
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from owen.core.config import DATA
+from owen.core.safety import Safety
+from owen.llm.client import text_of
+from owen.skills.base import Tool, tool
+
+log = logging.getLogger(__name__)
+SVG_NS = "http://www.w3.org/2000/svg"
+XLINK = "http://www.w3.org/1999/xlink"
+ET.register_namespace("", SVG_NS)
+ET.register_namespace("xlink", XLINK)
+PHOTOPEA = "https://www.photopea.com#"
+
+PROMPT = """You are a senior graphic designer. Make the design the brief asks for as ONE complete SVG document. Reply with
+the SVG only: no words before or after, no code fence.
+
+The design
+- Follow the style the brief names faithfully: its typical colours, shapes, type, spacing and layout, as a designer who
+  knows it well would. No style named? Choose one that suits the subject and say it in a comment at the top.
+- Real, finished content: a strong headline, a short supporting line, and the details the brief gives. Use only facts from the
+  brief; never invent an address, phone number, price, date or website. A small decorative graphic (drawn with shapes) is
+  welcome. Clear hierarchy, aligned edges, generous margins, nothing touching the canvas edge by accident.
+
+Technical rules (the file is opened in Photopea, every element becomes a layer)
+- Root: <svg xmlns="http://www.w3.org/2000/svg" width=W height=H viewBox="0 0 W H">. Size from the brief; otherwise poster
+  1080x1350, square post 1080x1080, story 1080x1920, banner 1500x500, flyer 1240x1754, logo 1000x1000.
+- First element: a <rect> covering the whole canvas as the background.
+- Only rect, circle, ellipse, line, polyline, polygon, path, text, tspan, g, linearGradient, radialGradient, stop.
+  No filters, masks, clipPaths, patterns, images, scripts, CSS <style>, or external links.
+- Shadows are drawn: put an offset copy of the shape (or text) underneath it in the shadow colour.
+- Text stays real <text> (editable), one line per <text>, with x, y, font-family, font-size, fill and, for centred
+  lines, text-anchor="middle". Fonts are Google Fonts by family name with font-weight for the weight, e.g. Archivo Black,
+  Anton, Bebas Neue, Space Grotesk, Inter, Poppins, Montserrat, Rubik Mono One, Playfair Display, DM Serif Display,
+  Caveat (Poppins with font-weight="800" is Poppins ExtraBold). Make sure every line fits: a heavy font's line is about
+  0.7 x font-size per character wide, a normal one about 0.55.
+- Give each <g> and important element an id that names it (headline, badge, cup, button).
+"""
+
+REVISE = """Here is the current design. Change it as asked, keep everything else as it is, and reply with the whole new SVG only.
+
+Change: {change}
+
+Current design:
+{svg}"""
+
+_ALLOWED = {"svg", "g", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "tspan", "defs",
+            "linearGradient", "radialGradient", "stop", "title", "desc"}
+_last: dict[str, Any] = {"svg": "", "brief": "", "path": None}
+
+
+def clean_svg(reply: str) -> str:
+    """The SVG from a model reply, with nothing in it that could run or reach out. ValueError if there is none."""
+    m = re.search(r"<svg\b.*</svg>", reply or "", re.S | re.I)
+    if not m:
+        raise ValueError("no SVG in the reply")
+    text = m.group(0)
+    if re.search(r"<!(DOCTYPE|ENTITY)", reply, re.I):
+        raise ValueError("SVG with a DOCTYPE or ENTITY")
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as e:
+        raise ValueError(f"the SVG doesn't parse ({e})") from e
+    for parent in list(root.iter()):
+        for child in list(parent):
+            if _local(child.tag) not in _ALLOWED:
+                parent.remove(child)
+    for el in root.iter():
+        for k in list(el.attrib):
+            v = el.attrib[k]
+            outside = ("url(" in v and not re.fullmatch(r"\s*url\(#[\w-]+\)\s*", v)) or "javascript:" in v.lower()
+            if _local(k).lower().startswith("on") or (_local(k) == "href" and not v.startswith("#")) or outside:
+                del el.attrib[k]
+    for el in root.iter():
+        if _local(el.tag) in ("text", "tspan") and el.get("font-family"):
+            el.set("font-family", font_name(el.get("font-family", ""), el.attrib.pop("font-weight", ""),
+                                            el.get("font-style", "")))
+    if not (root.get("width") and root.get("height")):
+        vb = (root.get("viewBox") or "").split()
+        if len(vb) != 4:
+            raise ValueError("the SVG has no size")
+        root.set("width", vb[2])
+        root.set("height", vb[3])
+    return ET.tostring(root, encoding="unicode")
+
+
+_WEIGHTS = {"100": "Thin", "200": "ExtraLight", "300": "Light", "400": "Regular", "normal": "Regular", "500": "Medium",
+            "600": "SemiBold", "700": "Bold", "bold": "Bold", "800": "ExtraBold", "900": "Black"}
+
+
+def font_name(family: str, weight: str = "", style: str = "") -> str:
+    """Photopea knows fonts by their full name: 'Archivo Black' -> 'ArchivoBlack-Regular', Poppins 700 -> 'Poppins-Bold'."""
+    first = family.split(",")[0].strip().strip("'\"")
+    if not first or "-" in first or first.lower() in ("sans-serif", "serif", "monospace"):
+        return first or family
+    heavy_name = re.search(r"\b(thin|light|medium|bold|black|heavy)\b", first, re.I)
+    face = "Regular" if heavy_name else _WEIGHTS.get(str(weight).strip().lower(), "Regular")
+    if style.strip().lower() == "italic":
+        face = "Italic" if face == "Regular" else face + "Italic"
+    return f"{first.replace(' ', '')}-{face}"
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def summary(svg: str) -> str:
+    """What is on it, for the model to tell the owner: size, the words, the named parts."""
+    root = ET.fromstring(svg)
+    words = [" ".join("".join(t.itertext()).split()) for t in root.iter() if _local(t.tag) == "text"]
+    parts = [el.get("id") for el in root.iter() if el.get("id") and _local(el.tag) not in ("linearGradient", "radialGradient", "stop")]
+    fill = next((el.get("fill") for el in root.iter() if _local(el.tag) == "rect"), "")
+    return (f"{root.get('width')}x{root.get('height')}, background {fill}; text: "
+            f"{'; '.join(w for w in words if w)[:300]}" + (f"; parts: {', '.join(parts[:15])}" if parts else ""))
+
+
+def save(svg: str, brief: str) -> Path:
+    """Kept in Owen's own data folder (not the owner's folders), so a later change starts from it."""
+    folder = DATA / "designs"
+    folder.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r"[^a-z0-9]+", "-", brief.lower())[:40].strip("-") or "design"
+    path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}.svg"
+    path.write_text(svg, encoding="utf-8")
+    return path
+
+
+def photopea_url(svg: str) -> str:
+    """Photopea opens files named in its address (its documented #{"files": [...]} setting); the design goes inline."""
+    return PHOTOPEA + urllib.parse.quote(json.dumps({"files": [_data_uri(svg)]}))
+
+
+def _data_uri(svg: str) -> str:
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode()
+
+
+async def _open_in_photopea(svg: str, replace: bool = False) -> str:
+    """Photopea already open in Owen's browser: hand it the design (a new tab in front, the others untouched).
+    Otherwise start Photopea with it. Photopea would bring back the documents of its last session on top of the new
+    one; nothing of them is on screen any more, so that saved session is cleared first."""
+    from owen.skills import browser
+    b = browser._browser
+    pages = [p for p in (b._ctx.pages if b._ctx is not None else []) if not p.is_closed() and "photopea.com" in p.url]
+    for page in pages:
+        try:
+            if await page.evaluate("!!document.querySelector('canvas')"):   # the editor, not the welcome page
+                if replace:                       # our own first try, a moment ago: it goes, the fixed one comes
+                    await _run(page, "app.activeDocument.close(SaveOptions.DONOTSAVECHANGES);")
+                await _run(page, f"app.open({json.dumps(_data_uri(svg))}, null, false);")
+                await page.bring_to_front()
+                _last["page"] = page
+                return "Photopea (a new tab next to the earlier ones) in Owen's browser"
+        except Exception:  # noqa: BLE001 - closed meanwhile: start fresh below
+            continue
+    page = await b.page()
+    if not pages:
+        try:
+            cdp = await page.context.new_cdp_session(page)
+            await cdp.send("Storage.clearDataForOrigin", {"origin": "https://www.photopea.com", "storageTypes": "indexeddb"})
+        except Exception as e:  # noqa: BLE001
+            log.info("design: couldn't clear Photopea's old session: %s", e)
+    await page.goto(photopea_url(svg), wait_until="domcontentloaded")
+    await page.bring_to_front()
+    _last["page"] = page
+    return "Photopea in Owen's browser"
+
+
+async def _run(page: Any, script: str) -> None:
+    """Photopea takes scripts (its Photoshop-like API) as messages to its window."""
+    await page.evaluate("s => window.postMessage(s, '*')", script)
+    await asyncio.sleep(0.5)
+
+
+LOOK = """This is a design that was just opened in Photopea (the picture in the middle; ignore Photopea's own menus,
+panels and ads). The brief was: {brief}
+
+Check it like a strict art director. Problems to look for: text cut off, overlapping or running off the canvas; text hard to
+read on its background; a plain default font where a bold display font was clearly meant; shapes misaligned or crowded;
+the style not looking like what the brief asked; something from the brief missing. Small taste questions don't count.
+Reply with OK alone if it is good. Otherwise reply with a short numbered list of concrete fixes (what, where, how)."""
+
+
+async def _look_at_photopea(context: dict, brief: str) -> str:
+    """'' when the design on screen is good, else the fixes the vision model asks for."""
+    page = _last.get("page")
+    if page is None or page.is_closed():
+        return ""
+    await asyncio.sleep(4)                        # fonts arrive a moment after the file
+    shot = base64.b64encode(await page.screenshot(type="jpeg", quality=70)).decode()
+    res = await context["llm"].chat("vision", [{"role": "user", "content": [
+        {"type": "text", "text": LOOK.format(brief=brief)},
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{shot}"}}]}], essential=False)
+    verdict = text_of(res)
+    return "" if re.match(r"\W*ok\b", verdict, re.I) or not verdict else verdict[:1200]
+
+
+async def make_design(context: dict, brief: str, change: str = "",
+                      opener: Callable[..., Awaitable[str]] | None = None,
+                      look: Callable[[dict, str], Awaitable[str]] | None = None) -> str:
+    llm = context.get("llm")
+    if llm is None:
+        return "I can't design without a model."
+    brief = " ".join((brief or "").split())
+    if change and not _last["svg"]:
+        change, brief = "", brief or change       # nothing to change yet: make it new
+    if not brief and not change:
+        return "What should I design?"
+    if change:
+        brief = _last["brief"]
+    did = "Changed" if change else "Made"
+    open_it = opener or _open_in_photopea
+    look = look or (_look_at_photopea if opener is None else None)
+    svg, fixed = "", ""
+    for round_ in range(2):                       # make it (or the change), look, and fix once what looks wrong
+        if change:
+            messages = [{"role": "system", "content": PROMPT},
+                        {"role": "user", "content": REVISE.format(change=change, svg=_last["svg"])}]
+        else:
+            messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": f"Brief: {brief}"}]
+        try:
+            svg = await _write(llm, messages)
+        except ValueError as e:
+            if round_:                            # the first version is on screen already
+                break
+            return f"I couldn't make the design ({e})."
+        path = save(svg, brief)
+        _last.update(svg=svg, brief=brief, path=path)
+        try:
+            where = await open_it(svg, replace=bool(round_))
+        except Exception as e:  # noqa: BLE001
+            log.warning("design: couldn't open it: %s", e)
+            return f"I made the design but couldn't open it ({type(e).__name__}). It is kept as {path}."
+        problems = await look(context, brief) if look and round_ == 0 else ""
+        if not problems:
+            break
+        log.info("design: fixing what the check found: %s", problems[:200])
+        change, fixed = f"An art director checked it on screen and asks for these fixes:\n{problems}", problems
+    checked = (f" I checked it on screen and fixed: {fixed[:300]}." if fixed else
+               " I checked it on screen." if look else " Look at the screen to check it.")
+    return (f"{did} the design and opened it in {where}; every shape and line of text is its own editable layer. "
+            f"{summary(svg)}.{checked} For more changes call make_design with `change`. "
+            f"(A copy is kept in Owen's data folder for changes; nothing was saved to the owner's folders.)")
+
+
+async def _write(llm: Any, messages: list[dict]) -> str:
+    """The SVG from the design model; asks once more if the reply isn't usable. ValueError when it never is."""
+    why = ""
+    for _ in range(2):
+        res = await llm.chat("design", messages, essential=False)
+        try:
+            return clean_svg(text_of(res))
+        except ValueError as e:
+            why = str(e)
+            log.info("design: %s; asking again", why)
+            messages = messages + [{"role": "assistant", "content": text_of(res)[:2000]},
+                                   {"role": "user", "content": f"That was not usable ({why}). Reply with the complete SVG only."}]
+    raise ValueError(why)
+
+
+def setup(context: dict) -> list[Tool]:
+    async def design_t(brief: str = "", change: str = "") -> str:
+        return await make_design(context, brief, change)
+
+    return [tool("make_design",
+                 "Design anything visual - poster, flyer, banner, logo, social post, card, menu, UI mockup - in any style "
+                 "the owner names, and open it in Photopea as editable layers. Give the whole brief: what it is for, the "
+                 "words to use, style, colours, size. To adjust the last design, give only `change` (e.g. 'bigger title').",
+                 {"brief": {"type": "string", "description": "What to design, with every detail the owner gave"},
+                  "change": {"type": "string", "description": "Only for fixing the last design: what to change"}},
+                 safety=Safety.NOTIFY,
+                 describe=lambda a: f"Design: {(a.get('change') or a.get('brief') or '')[:60]}")(design_t)]

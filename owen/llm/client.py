@@ -25,7 +25,10 @@ ROUTE_OPTIONS: dict[str, dict] = {"control": {"max_tokens": 1200, "temperature":
                                   "check": {"max_tokens": 1000, "temperature": 0.0, "timeout": 30},
                                   "reading": {"max_tokens": 1500, "temperature": 0.3, "timeout": 60},
                                   "search": {"max_tokens": 1000, "temperature": 0.0, "timeout": 20},
-                                  "ears": {"max_tokens": 300, "temperature": 0.0}}
+                                  "ears": {"max_tokens": 300, "temperature": 0.0},
+                                  "design": {"max_tokens": 9000, "temperature": 0.7, "timeout": 150}}
+# Routes without a model of their own borrow one (config.yaml can still name one).
+SAME_AS = {"design": "smart"}
 ROUTE_FALLBACK = {"ears": ["qwen/qwen3.8-omni-flash"]}          # the normal fallbacks can't hear
 # Thinking before answering costs seconds. These models are told how much of it we want.
 REASONING = {"xiaomi/mimo-v2.6-flash": {"enabled": False}, "qwen/qwen3.8-omni-flash": {"enabled": False},
@@ -95,7 +98,8 @@ class LLMClient:
             return None
 
     def chain(self, route: str) -> list[str]:
-        first = self.cfg["routes"].get(route) or DEFAULT_ROUTES.get(route) or self.cfg["routes"]["fast"]
+        routes = self.cfg["routes"]
+        first = routes.get(route) or DEFAULT_ROUTES.get(route) or routes.get(SAME_AS.get(route, "fast")) or routes["fast"]
         rest = ROUTE_FALLBACK.get(route) or self.cfg.get("fallback", [])
         return [first] + [m for m in rest if m != first]
 

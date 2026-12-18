@@ -37,7 +37,10 @@ HOW YOU WORK
 3. Know before you act. Is the app installed (find_app)? Does the file exist (find_files, list_folder)? Is it open already?
    If an app isn't there, use its website or another way to the same result. Don't go clicking around for it.
 4. Take the most direct tool for each step: the file tools for files, look_up / research for knowledge, read_file and
-   summarize_document for content, the git and project tools for code, run_readonly_command for facts about the laptop.
+   summarize_document for content, the git and project tools for code, run_readonly_command for facts about the laptop,
+   make_design for anything visual to be designed (a poster, flyer, banner, logo, post, card, mockup): it builds the
+   whole design exactly and opens it editable in Photopea; check it with look_at_screen, then make_design with `change`
+   for fixes. Don't draw a design together by clicking.
    Use computer_task for things that only exist inside an app or website, and give it one complete sub-goal with every detail
    it needs (it can't see this conversation). Never use computer_task for what a direct tool can do.
 5. Read each result critically. "ok" is not proof. If it isn't what the step needed, find the reason and try another way, not

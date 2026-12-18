@@ -194,6 +194,15 @@ Fixed from these:
   borders. The operator got "stuck" 6 times (each a fresh computer_task), pressed ctrl+j (Chrome opened Download history,
   then 30 clicks were labelled with it), and asked to delete a layer (the test says no). Nothing was downloaded.
 - The cheap control model is not precise enough for a real design by clicking alone.
+- User chose "build from code": new tool `make_design` (`owen/skills/design.py`). The smart model (route `design` =
+  smart, 9000 tokens) writes the design as an SVG; it is cleaned (no scripts, events, outside links, DOCTYPE/ENTITY),
+  font names turned into the full names Photopea knows (Poppins 800 -> Poppins-ExtraBold), kept in `data/designs/`, and
+  opened in Photopea in Owen's browser via its `#{"files": [...]}` address (a running Photopea gets it as a script
+  message instead; with no Photopea open its old saved session is cleared so it can't cover the new design). Then the
+  vision model checks a screenshot like an art director and one fix round follows if needed. `change` revises the last one.
+- Run 3 (design tool, before fixes): right design hidden behind a restored old document. Run 4: a real neobrutalism poster
+  (cream, thick black frame, hard offset shadows, flat yellow/pink/blue blocks, Anton type, a cup, named layer groups),
+  98 s, $0.036, check said OK.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

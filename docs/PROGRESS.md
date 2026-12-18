@@ -88,6 +88,18 @@ Voice fixes between phases: 7da8326, 8bf6db8, 6d97e56, eefdbd8, 633eccc, plus th
 - **Hang:** two threads reading a loading page could wait forever (1 of 2 starts). Now one reader at a time (`skills/_one_reader.py`) and
   Windows gives up after 6 s (`IUIAutomation2.TransactionTimeout`). 14 starts after the fix, none hung.
 
+## Owen is no longer cut off by music or his own echo (2026-12-18)
+- **Seen in the log:** "stopped talking: you interrupted me" 1–6 s into most replies (34 on 12-17, 13 this morning); afterwards he heard his own
+  words ("Go ahead.", "I'll see you next time.") and answered them: the "cut off and repeat" the user heard. No speech errors were logged.
+- **Why:** the talk-over check (`aec.BargeIn`) only knew Owen's own voice. Music or a video playing at the same time stayed in the microphone
+  and looked like the user talking. A real 30 s recording with YouTube music, replayed: the old check cut **8 of 8** sentences.
+- **Now:** the check subtracts what the speakers really play (the loopback: Owen + music + videos, on the same clock): **0 of 8**. A voice mixed into
+  that recording is still noticed (normal loudness after 0.35 s, soft after 2 s). Without the loopback it falls back to Owen's voice.
+- **And the words decide:** a loud cut now waits for the laptop's Whisper (~0.3 s): only words that are not Owen's own sentence (or "stop" / his
+  name) stop him (`interrupt.someone_else`, `Listener.loud`). Before Whisper is loaded, loudness alone still counts.
+- `tts.speak`: if playback fails halfway, the offline voice no longer repeats the sentence already heard.
+- Tests: `tests/test_talk_over.py`.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.

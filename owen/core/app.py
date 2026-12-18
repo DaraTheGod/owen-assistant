@@ -464,7 +464,8 @@ class Owen:
         try:
             if self._barge is None:
                 from owen.voice.aec import BargeIn
-                self._barge = BargeIn(float(self.vcfg.get("min_speech_rms", 0.01)))
+                loop = getattr(self, "_loopback", None)
+                self._barge = BargeIn(float(self.vcfg.get("min_speech_rms", 0.01)), played=loop.played if loop else None)
             barge = self._barge
             barge.reset()
             self.tts.on_start = barge.ref.begin
@@ -477,7 +478,7 @@ class Owen:
                 self.tts.stop_event.set()
                 barge.ref.cut()
                 log.info("stopped talking: %s", why)
-            words = Listener(barge, self.stt, saying, lambda heard: cut(f"you said {heard!r}"))
+            words = Listener(barge, self.stt, saying, lambda heard: cut(f"you said {heard!r}" if heard else "you interrupted me"))
 
             def on_frame(frame, heard_at: float) -> None:  # noqa: ANN001 - on the audio thread
                 try:
@@ -485,7 +486,7 @@ class Owen:
                         barge.feed(frame, heard_at)
                     elif barge.ref.active:
                         if barge.feed(frame, heard_at):
-                            cut("you interrupted me")
+                            words.loud()         # loud enough: cut, unless the words are only Owen's own
                         else:
                             words.frame()        # too soft to be sure: read the words
                 except Exception:  # noqa: BLE001 - never break the microphone

@@ -101,15 +101,29 @@ class BargeIn:
 
     WARMUP = 1.0             # seconds used to line up the first time (afterwards the lag is known)
 
-    def __init__(self, min_rms: float = 0.01) -> None:
+    def __init__(self, min_rms: float = 0.01, played=None) -> None:  # noqa: ANN001 - loopback.Played
         self.min_rms = min_rms
+        self.played = played                                   # what the speakers really play: Owen + music + videos
         self.aec = EchoCanceller()
         self.ref = Reference()
+        self._lags: dict[str, int | None] = {"played": None, "tts": None}
         self.lag: int | None = None
         self.leak = 0.5                                        # share of the echo that survives, learned
         self.reset()
 
+    def _source(self) -> str:
+        """The speakers' own sound when Windows hands it over; otherwise only Owen's voice is known."""
+        return "played" if self.played is not None and getattr(self.played, "device", "") else "tts"
+
+    def _at(self, t: float, n: int, lag: int = 0) -> np.ndarray:
+        return self.played.at(t, n, lag) if self.src == "played" else self.ref.at(t, n, lag)
+
     def reset(self) -> None:
+        src = self._source()
+        if getattr(self, "src", src) != src:                   # the other reference has its own timing and room
+            self.aec = EchoCanceller()
+        self.src = src
+        self.lag = self._lags[src]
         self._mic: list[tuple[float, np.ndarray]] = []
         self.clean: list[np.ndarray] = []
         self._hot = 0
@@ -132,9 +146,11 @@ class BargeIn:
             if self._seen < self.WARMUP:
                 return False
             mic = np.concatenate([m for _, m in self._mic])
-            ref = self.ref.at(self._mic[0][0], len(mic))
+            ref = self._at(self._mic[0][0], len(mic))
             lag = find_lag(mic, ref, RATE // 2)
             self.lag = 0 if lag is None else lag - GUARD
+            if lag is not None:
+                self._lags[self.src] = self.lag
             pending, self._mic = self._mic, []
             fired = False
             for _ in range(2 if lag is not None else 1):       # a second pass over the first second to learn faster
@@ -146,7 +162,7 @@ class BargeIn:
         return self._step(f, t)
 
     def _step(self, f: np.ndarray, t: float) -> bool:
-        ref = self.ref.at(t, len(f), self.lag or 0)
+        ref = self._at(t, len(f), self.lag or 0)
         errs, echoes = [], []
         for i in range(0, len(f) - BLOCK + 1, BLOCK):
             e, y = self.aec.block(f[i:i + BLOCK], ref[i:i + BLOCK])

@@ -118,7 +118,7 @@ class TTS:
             return
         self.stop_event.clear()
         jobs = [asyncio.create_task(asyncio.wait_for(self._edge_mp3(p), timeout=15)) for p in parts]
-        i = 0
+        i, heard = 0, 0                  # heard: sentences (partly) played already - never said twice
         try:
             for i, job in enumerate(jobs):
                 samples, rate = await asyncio.to_thread(self._decode, await job)
@@ -126,13 +126,15 @@ class TTS:
                     return
                 if i == len(jobs) - 1:
                     samples = trim_end(samples, rate)
+                heard = i + 1
                 await asyncio.to_thread(play, samples, rate, self.device, self.on_level, self.stop_event,
                                         self.on_start)
                 if self.stop_event.is_set():
                     return
         except Exception as e:  # noqa: BLE001 - offline fallback
             log.warning("edge-tts failed (%s); using offline voice", type(e).__name__)
-            await asyncio.to_thread(self._pyttsx3, " ".join(parts[i:]))
+            if rest := " ".join(parts[heard:]):
+                await asyncio.to_thread(self._pyttsx3, rest)
         finally:
             for job in jobs:
                 job.cancel()

@@ -31,6 +31,16 @@ def calls_him(heard: str, saying: str) -> bool:
     return any((x in _STOP or x == "owen") and x not in own for x in _words(heard))
 
 
+def someone_else(heard: str, saying: str) -> bool:
+    """Words over Owen that are not his own sentence coming back: what is left of his voice reads as his words."""
+    from owen.voice.stt import is_hallucination
+    if calls_him(heard, saying):
+        return True
+    w, own = _words(heard), set(_words(saying))
+    new = [x for x in w if x not in own]
+    return bool(new) and len(new) >= len(w) / 2 and not is_hallucination(heard)
+
+
 class Listener:
     """Give it the echo canceller after every mic frame; calls `cut` once somebody is really talking."""
 
@@ -50,10 +60,26 @@ class Listener:
         self._busy.set()
         threading.Thread(target=self._check, args=(self.barge.heard(2.0),), daemon=True).start()
 
-    def _check(self, audio) -> None:  # noqa: ANN001
+    def loud(self) -> None:
+        """The loudness check says someone talks over Owen. Read the words first: when they are only Owen's own
+        sentence, it was his echo (this cut him off on every reply while music played). Without Whisper: trust it."""
+        if self.done:
+            return
+        if not getattr(self.stt, "ready", True):
+            self.done = True
+            self.cut("")
+            return
+        now = time.monotonic()
+        if self._busy.is_set() or now - self._last < self.EVERY / 2:
+            return
+        self._last = now
+        self._busy.set()
+        threading.Thread(target=self._check, args=(self.barge.heard(1.5), someone_else), daemon=True).start()
+
+    def _check(self, audio, means=calls_him) -> None:  # noqa: ANN001
         try:
             text = self.stt.quick(audio)
-            if text and not self.done and calls_him(text, self.saying):
+            if text and not self.done and means(text, self.saying):
                 self.done = True
                 self.cut(text)
         except Exception:  # noqa: BLE001 - only a helper; the loudness check still works

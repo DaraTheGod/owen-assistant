@@ -75,10 +75,11 @@ def run_gui(cfg: dict) -> int:
 
     overlay = None
     if cfg.get("ui", {}).get("overlay", True):
-        overlay = Overlay(fps=cfg.get("ui", {}).get("fps", 30))
+        overlay = Overlay(fps=cfg.get("ui", {}).get("fps", 30), options=lambda: owen.cfg.get("ui", {}))
         bridge.state_changed.connect(overlay.set_state)
         bridge.level_changed.connect(overlay.set_level)
         bridge.words_changed.connect(overlay.set_words)
+        bridge.said_changed.connect(overlay.set_said)
 
     def on_mute(muted: bool) -> None:
         (owen.mic_muted.set if muted else owen.mic_muted.clear)()

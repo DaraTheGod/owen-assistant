@@ -456,10 +456,13 @@ class Owen:
                     started_before(*a)
             self.tts.on_start = started
             lowering = self._duck_down()     # music goes down while the first sentence is being fetched
+            self.tts.on_sentence = getattr(self.bus, "said", None)     # his caption, sentence by sentence
             try:
                 await self.tts.speak(text)
             finally:
                 self.tts.on_start = started_before
+                if said := getattr(self.bus, "said", None):
+                    said("")
                 if lowering is not None:
                     self._duck_later = asyncio.create_task(self._duck_up(lowering))
                 if not self.interrupted:     # room echo lingers briefly after playback; stay deaf a bit longer

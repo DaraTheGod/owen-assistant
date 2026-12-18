@@ -40,7 +40,15 @@ class TTS:
         self.voice, self.rate, self.device, self.on_level = voice, rate, device, on_level
         self.stop_event = threading.Event()
         self.on_start: Callable[[np.ndarray, int, float], None] | None = None   # what is playing, and when
+        self.on_sentence: Callable[[str], None] | None = None   # the sentence about to be heard (his caption)
         self._kept: dict[str, bytes] = {}          # short phrases he says often ("On it.") start at once
+
+    def _caption(self, text: str) -> None:
+        if self.on_sentence:
+            try:
+                self.on_sentence(text)
+            except Exception:  # noqa: BLE001 - a caption must never stop the voice
+                log.exception("caption")
 
     async def _edge_mp3(self, text: str) -> bytes:
         if self.has(text):
@@ -127,6 +135,7 @@ class TTS:
                 if i == len(jobs) - 1:
                     samples = trim_end(samples, rate)
                 heard = i + 1
+                self._caption(parts[i])
                 await asyncio.to_thread(play, samples, rate, self.device, self.on_level, self.stop_event,
                                         self.on_start)
                 if self.stop_event.is_set():
@@ -134,6 +143,7 @@ class TTS:
         except Exception as e:  # noqa: BLE001 - offline fallback
             log.warning("edge-tts failed (%s); using offline voice", type(e).__name__)
             if rest := " ".join(parts[heard:]):
+                self._caption(rest)
                 await asyncio.to_thread(self._pyttsx3, rest)
         finally:
             for job in jobs:

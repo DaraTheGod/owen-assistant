@@ -5,6 +5,7 @@ import ctypes
 import math
 import sys
 import time
+from typing import Callable
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFont, QGuiApplication, QImage, QPainter,
@@ -29,6 +30,7 @@ class Bridge(QObject):
     level_changed = Signal(float)
     notified = Signal(str)
     words_changed = Signal(str)     # the user's words so far, live
+    said_changed = Signal(str)      # the sentence Owen is speaking now
     settings_requested = Signal()   # emitted from any thread; opens the Control Center
 
     def attach(self, bus: StateBus) -> None:
@@ -37,6 +39,8 @@ class Bridge(QObject):
         bus.on_notify(lambda t: self.notified.emit(str(t)))
         if hasattr(bus, "on_words"):
             bus.on_words(lambda t: self.words_changed.emit(str(t)))
+        if hasattr(bus, "on_said"):
+            bus.on_said(lambda t: self.said_changed.emit(str(t)))
 
 
 def _make_click_through(hwnd: int) -> None:
@@ -52,7 +56,7 @@ def _make_click_through(hwnd: int) -> None:
 
 
 class Overlay(QWidget):
-    def __init__(self, fps: int = 30) -> None:
+    def __init__(self, fps: int = 30, options: Callable[[], dict] | None = None) -> None:
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
                          | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -63,6 +67,8 @@ class Overlay(QWidget):
         self._target_level = 0.0
         self.opacity = 0.0        # fades in/out
         self.words = ""           # the user's words so far, shown like subtitles while listening and thinking
+        self.said = ""            # the sentence Owen is speaking, shown while he speaks
+        self._options = options or (lambda: {})   # the ui: settings, read live (the Control Center changes them)
         self._t0 = time.monotonic()
         self._buf: QImage | None = None
         self._fit_screen()
@@ -83,10 +89,13 @@ class Overlay(QWidget):
     def set_words(self, text: str) -> None:
         self.words = " ".join(text.split())
 
+    def set_said(self, text: str) -> None:
+        self.said = " ".join(text.split())
+
     def set_state(self, value: str) -> None:
         self.state = State(value)
         if self.state == State.IDLE:
-            self.words = ""
+            self.words = self.said = ""
         if self.state != State.IDLE and not self.isVisible():
             self._fit_screen()
             self.show()
@@ -182,13 +191,17 @@ class Overlay(QWidget):
         out = QPainter(self)
         out.setRenderHint(QPainter.SmoothPixmapTransform)
         out.drawImage(QRectF(0, 0, w, h), self._buf)
-        if self.words and self.state in (State.LISTENING, State.THINKING):
-            self._subtitle(out, w, h)
+        ui = self._options() or {}
+        if self.said and self.state == State.SPEAKING and ui.get("captions_owen", True):
+            self._subtitle(out, w, h, self.said, OWEN_TEXT)
+        elif self.words and self.state in (State.LISTENING, State.THINKING) and ui.get("captions_you", True):
+            self._subtitle(out, w, h, self.words, YOUR_TEXT)
         out.end()
 
-    def _subtitle(self, p: QPainter, w: float, h: float) -> None:
-        """The user's words at the bottom of the screen, above the taskbar: the last few lines only."""
-        text = subtitle_text(self.words)
+    def _subtitle(self, p: QPainter, w: float, h: float, words: str, colour: QColor) -> None:
+        """Words at the bottom of the screen, above the taskbar: the last few lines only. The user's are white,
+        Owen's are tinted like his glow."""
+        text = subtitle_text(words)
         font = QFont("Segoe UI", 15)
         p.setFont(font)
         p.setRenderHint(QPainter.Antialiasing)
@@ -207,7 +220,7 @@ class Overlay(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(back)
         p.drawRoundedRect(rect, 12, 12)
-        fore = QColor(255, 255, 255)
+        fore = QColor(colour)
         fore.setAlphaF(min(1.0, self.opacity * 1.1))
         p.setPen(fore)
         p.drawText(rect.adjusted(pad, pad, -pad, -pad), int(Qt.AlignCenter | Qt.TextWordWrap), text)
@@ -223,6 +236,8 @@ LAYERS = tuple((2.2 * (1 - i / 12) ** 1.6 + 0.35, 0.05 + 0.02 * i) for i in rang
 
 
 SUBTITLE_CHARS = 220  # about three lines: older words scroll away
+YOUR_TEXT = QColor(255, 255, 255)
+OWEN_TEXT = QColor(150, 240, 225)
 
 
 def subtitle_text(words: str, most: int = SUBTITLE_CHARS) -> str:

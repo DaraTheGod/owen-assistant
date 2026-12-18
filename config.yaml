@@ -125,3 +125,5 @@ coding:
 ui:
   overlay: true
   fps: 100            # glow animation frame rate (higher = smoother, more CPU)
+  captions_you: true  # show your words at the bottom of the screen while you talk
+  captions_owen: true # show the sentence Owen is saying

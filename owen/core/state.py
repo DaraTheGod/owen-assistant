@@ -32,6 +32,7 @@ class StateBus:
         self._level_fns: list[Callable[[float], None]] = []
         self._notify_fns: list[Callable[[str], None]] = []
         self._words_fns: list[Callable[[str], None]] = []
+        self._said_fns: list[Callable[[str], None]] = []
 
     @property
     def state(self) -> State:
@@ -52,6 +53,13 @@ class StateBus:
     def words(self, text: str) -> None:
         """What the user has said so far in this request, shown live while they talk ("" clears it)."""
         self._emit(self._words_fns, text)
+
+    def on_said(self, fn: Callable[[str], None]) -> None:
+        self._said_fns.append(fn)
+
+    def said(self, text: str) -> None:
+        """The sentence Owen is speaking now, shown as his caption ("" clears it)."""
+        self._emit(self._said_fns, text)
 
     def set(self, state: State) -> None:
         with self._lock:

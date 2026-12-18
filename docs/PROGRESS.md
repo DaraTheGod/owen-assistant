@@ -274,6 +274,10 @@ Fixed from these:
 - Live check with Owen's code (synthetic voices, real service): word-perfect, text ready 0.00 s after "stopped",
   even when speech starts before the connection is open (0.75 s).
 - Installed build: the key must be pasted once in the Control Center (the installed .env is separate).
+- Captions for both sides: Owen's sentence is shown while he says it (`TTS.on_sentence` -> `StateBus.said` -> the
+  glow window, tinted like his glow; the user's words stay white). Switches in General: `ui.captions_you`,
+  `ui.captions_owen`, read live. The control center now shows a setting's default when an older installed
+  config.yaml lacks it, and saving adds the missing line (`settings_io.add_yaml_scalar`) instead of failing.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

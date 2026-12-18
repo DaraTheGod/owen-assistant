@@ -59,6 +59,7 @@ class Field:
     lo: float = 0
     hi: float = 100000
     step: float = 0.1
+    default: Any = None         # what Owen uses when config.yaml doesn't have it (an older installed config)
 
 
 GENERAL = [
@@ -70,6 +71,10 @@ GENERAL = [
     Field(("skills", "router_fast_path"), "Fast path (no AI for simple commands)", "bool"),
     Field(("ui", "overlay"), "Screen-edge glow (restart)", "bool"),
     Field(("ui", "fps"), "Glow frame rate (restart)", "int", lo=15, hi=120),
+    Field(("ui", "captions_you"), "Captions of your words", "bool", hint="shown at the bottom while you talk",
+          default=True),
+    Field(("ui", "captions_owen"), "Captions of Owen's speech", "bool", hint="the sentence he is saying",
+          default=True),
 ]
 VOICE = [
     Field(("voice", "ptt_hotkey"), "Push-to-talk hotkey", hint="e.g. ctrl+alt+o"),
@@ -80,8 +85,8 @@ VOICE = [
     Field(("voice", "tts_voice"), "Voice", hint="edge-tts voice name"),
     Field(("voice", "tts_rate"), "Speaking rate", hint='e.g. "+5%"'),
     Field(("voice", "live_ears"), "Live hearing (AssemblyAI; words while you talk)", "bool",
-          hint="needs the AssemblyAI key on the AI models page"),
-    Field(("voice", "cloud_ears"), "Cloud ears (backup when live hearing fails)", "bool"),
+          hint="needs the AssemblyAI key on the AI models page", default=True),
+    Field(("voice", "cloud_ears"), "Cloud ears (backup when live hearing fails)", "bool", default=True),
     Field(("voice", "stt_model"), "Speech model (restart)", "choice",
           choices=("tiny.en", "base.en", "small.en", "medium.en")),
 ]
@@ -155,7 +160,7 @@ class FormPage(QWidget):
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignRight)
         for f in fields:
-            w = self._make(f, _get(owen.cfg, f.path))
+            w = self._make(f, self._current(f))
             if f.hint:
                 w.setToolTip(f.hint)
                 if isinstance(w, QLineEdit):
@@ -208,9 +213,13 @@ class FormPage(QWidget):
             return w.currentText()
         return w.text().strip()
 
+    def _current(self, f: Field) -> Any:
+        v = _get(self.owen.cfg, f.path)
+        return f.default if v is None else v
+
     def save(self) -> None:
         changes = {f.path: self._value(f) for f in self.fields
-                   if self._value(f) != _get(self.owen.cfg, f.path)}
+                   if self._value(f) != self._current(f)}
         if not changes:
             return
         try:

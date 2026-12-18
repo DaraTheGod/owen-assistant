@@ -82,10 +82,40 @@ def set_yaml_scalar(text: str, path: list[str], value: Any) -> str:
     raise KeyError(".".join(path))
 
 
+def add_yaml_scalar(text: str, path: list[str], value: Any) -> str:
+    """Add `key: value` at the end of a top-level section (an installed config.yaml from before a new setting).
+    Only for section.key paths; raises KeyError when the section is missing."""
+    if len(path) != 2:
+        raise KeyError(".".join(path))
+    lines = text.splitlines(keepends=True)
+    eol = "\r\n" if text.count("\r\n") > text.count("\n") / 2 else "\n"
+    start = next((i for i, ln in enumerate(lines) if re.match(rf"^{re.escape(path[0])}\s*:\s*(#.*)?$", ln.rstrip("\r\n"))),
+                 None)
+    if start is None:
+        raise KeyError(".".join(path))
+    indent, last = "  ", start
+    for i in range(start + 1, len(lines)):
+        ln = lines[i].rstrip("\r\n")
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        if not ln[0].isspace():
+            break                                   # the next section
+        if last == start:
+            indent = ln[:len(ln) - len(ln.lstrip())]
+        last = i
+    if not lines[last].endswith(("\n", "\r")):
+        lines[last] += eol
+    lines.insert(last + 1, f"{indent}{path[1]}: {_fmt(value)}{eol}")
+    return "".join(lines)
+
+
 def save_yaml_values(file: Path, changes: dict[tuple[str, ...], Any]) -> None:
     text = file.read_text(encoding="utf-8")
     for path, value in changes.items():
-        text = set_yaml_scalar(text, list(path), value)
+        try:
+            text = set_yaml_scalar(text, list(path), value)
+        except KeyError:
+            text = add_yaml_scalar(text, list(path), value)   # a setting newer than this config.yaml
     file.write_text(text, encoding="utf-8")
 
 

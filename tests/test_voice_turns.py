@@ -265,7 +265,7 @@ async def test_hearing_starts_during_the_pause(memory):
         spoken = np.ones(RATE, dtype=np.float32) * 0.02
 
         def record(complete, **k):
-            assert complete(spoken) == 0.8
+            assert complete(spoken) == 1.2
             return np.concatenate([spoken, np.full(FRAME * 4, tail, dtype=np.float32)])
         o._record = record
         text = await o.listen(1)

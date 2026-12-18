@@ -221,6 +221,23 @@ Fixed from these:
   3 helpers in Owen's browser, done in 88 s; whole task 127 s, $0.027; no files; one unsaved note (closed after with
   Don't save; the user's 16 restored Notepad tabs untouched).
 
+## Recorded demo, 16:55 (2026-12-18): what the log showed
+- Request: "open YouTube and play my favorite song, then … Cambodian news, summarize it (… draw a line house)".
+- Hearing: the cloud ears timed out (3 s limit) on 15 of 77 sentences today, all long ones, so Whisper's text was used
+  ("Cambodian U"). Recording started 16:54:50 and ended about 21 s later: the 20 s cap most likely cut off "draw a
+  line house"; it came as a separate sentence at 16:56:31 and was drawn in 27 s. The mic level was low all day.
+- Done (this commit): longest request 20 -> 60 s; wait after a finished-sounding sentence 0.8 -> 1.2 s; the cloud ears
+  wait 3 s + 0.15 s per second of speech (max 10 s); clips up to 70 s go to the cloud. The installed config.yaml was
+  updated too (the installer keeps it).
+- Still to do, in order:
+  1. Lower music (~20 %) while Owen speaks, then bring it back (the report was spoken over the song at full volume).
+  2. "My favorite song" unknown: ask once, then remember (it guessed a popular Cambodian song).
+  3. play_on_youtube: when typing in the YouTube app fails it silently falls back to Chrome; wait for the app and
+     retry there; the ad watcher must follow the window that really plays.
+  4. "Summarize it again" went to ask_document ("The document doesn't contain…"): repeat the last answer instead.
+  5. Several jobs in one sentence: say the list back briefly so a missing part shows at once.
+  6. Log the time of each step (quiet wait, ears, brain, first word): replies take 3-5 s after the user stops.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.

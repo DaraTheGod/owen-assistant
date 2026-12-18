@@ -505,7 +505,7 @@ class Owen:
         self._early = None
         ahead = state == State.LISTENING
         audio = await asyncio.to_thread(
-            self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 20),
+            self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 60),
             start_timeout_s=start_timeout, min_rms=v.get("min_speech_rms", 0.01),
             give_way=self.attention.is_set if state == State.LISTENING else None,
             complete=lambda a: self._whole_command(a, ahead))
@@ -532,7 +532,7 @@ class Owen:
             if not looks_unfinished(text):
                 break
             more = await asyncio.to_thread(
-                self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 20),
+                self._record, silence_s=v.get("silence_seconds", 1.0), max_s=v.get("max_record_seconds", 60),
                 start_timeout_s=float(v.get("continue_wait_seconds", 2.5)), min_rms=v.get("min_speech_rms", 0.01))
             if more is None:
                 break
@@ -562,7 +562,7 @@ class Owen:
                 return False                     # a confirm question: no hurry
             self._early = (len(audio), text, asyncio.run_coroutine_threadsafe(self._understand(audio, text), self.loop))
             self.loop.call_soon_threadsafe(self.agent.prefetch, text)
-            return float(self.vcfg.get("finished_silence_seconds", 0.8))
+            return float(self.vcfg.get("finished_silence_seconds", 1.2))
         except Exception:  # noqa: BLE001
             return False
 

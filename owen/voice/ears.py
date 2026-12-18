@@ -66,10 +66,22 @@ def clean(text: str) -> str:
     return "" if re.fullmatch(r"\W*none\W*", t, re.I) else t
 
 
-async def hear(llm: Any, audio: np.ndarray, situation: str, *, name: str = "Owen", timeout: float = 3.0) -> str | None:
+MAX_SECONDS = 70                                    # longest recording the cloud is asked about
+
+
+def patience(seconds: float) -> float:
+    """How long to wait for the cloud: a long request takes longer to send and to hear (3 s for a short one,
+    ~6 s for 20 s of speech, at most 10 s)."""
+    return min(10.0, 3.0 + 0.15 * max(0.0, seconds))
+
+
+async def hear(llm: Any, audio: np.ndarray, situation: str, *, name: str = "Owen",
+               timeout: float | None = None) -> str | None:
     """What was said, '' for no speech, or None when the cloud can't help (use Whisper's text)."""
-    if not (0.15 * RATE <= len(audio) <= 40 * RATE):
+    if not (0.15 * RATE <= len(audio) <= MAX_SECONDS * RATE):
         return None
+    if timeout is None:
+        timeout = patience(len(audio) / RATE)
     messages = [
         {"role": "system", "content": PROMPT.format(name=name, situation=situation or "nothing special")},
         {"role": "user", "content": [

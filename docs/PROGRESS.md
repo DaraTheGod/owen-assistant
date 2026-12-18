@@ -271,6 +271,10 @@ Fixed from these:
 - Pushed up to: **3cd5a3c** (2026-12-18). Local, not pushed: the commits after it.
 
 ## Known issues / notes
+- 2026-12-18 18:21: the laptop hard-reset (Kernel-Power 41, bugcheck 0, no power button, on AC, ~7 GB free) during
+  the second full build in a few minutes. The reset zeroed `.git/refs/heads/main`; the commits were intact (reflog),
+  the ref was pointed back at 124e363 and `git fsck` is clean. Builds now run on 2 cores at below-normal priority
+  (ProcessorAffinity 3); cause unknown (heat or power under long full load is the guess).
 - Music and videos: `voice/over_media.py` looks for the name every 0.7 s while a player is on (local Whisper with "Owen" as hint),
   `skills/_player.py` asks Windows who is playing (winrt, 1 MB), pauses exactly that and resumes it afterwards, unless the user decided
   about the sound. `voice.pause_media: false` turns it off. Measured with 4 simulated accents over a talking video: name heard 19/20

@@ -180,6 +180,12 @@ Fixed from these:
   for every test, so no test can reach a real window or send real keys.
 - Zoom and "stuck, then look up how" not run live: the user was at the laptop; zoom has unit tests.
 
+## Owen no longer goes deaf when the graphics card is full (2026-12-18)
+- Installed log, 13:16: "voice loop crashed" - `RuntimeError: CUDA failed with error out of memory` in Whisper while it
+  listened for its name over music. After that only the ad skipper ran until a restart.
+- `stt.STT._hear`: on a CUDA/out-of-memory error it goes on with the CPU model and tries the GPU again after 10 min.
+  `app.run_voice`: an error while waiting to be called is logged and listening starts again (gives up after 8 in 10 min).
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
@@ -190,7 +196,7 @@ Fixed from these:
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **ef74f42** (2026-12-18). Local, not pushed: the tab-closing, Word and Photopea/sandbox commits after it.
+- Pushed up to: **01685a3** (2026-12-18). Local, not pushed: the commits after it.
 
 ## Known issues / notes
 - Music and videos: `voice/over_media.py` looks for the name every 0.7 s while a player is on (local Whisper with "Owen" as hint),

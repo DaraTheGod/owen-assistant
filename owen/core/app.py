@@ -1077,18 +1077,31 @@ class Owen:
                             f"{self.vcfg.get('ptt_hotkey', 'ctrl+alt+o')} to talk.")
         log.info("listening for wake word / push-to-talk")
         just_started = True  # right after the greeting, listen straight away - no wake word needed
+        slips: list[float] = []
         try:
             while not self.stopping.is_set():
                 first, called = "", False
-                if just_started and not self.attention.is_set():
-                    just_started = False
-                elif self.wake is None and self.vcfg.get("spoken_wake_fallback", True):
-                    got = await asyncio.to_thread(self._spoken_wake)
-                    if got is None:
+                try:                              # one bad moment while waiting must not leave Owen deaf
+                    if just_started and not self.attention.is_set():
+                        just_started = False
+                    elif self.wake is None and self.vcfg.get("spoken_wake_fallback", True):
+                        got = await asyncio.to_thread(self._spoken_wake)
+                        if got is None:
+                            break
+                        first, called = got, got == ""
+                    elif not await asyncio.to_thread(self._wait_for_wake):
                         break
-                    first, called = got, got == ""
-                elif not await asyncio.to_thread(self._wait_for_wake):
-                    break
+                except Exception:  # noqa: BLE001
+                    log.exception("waiting to be called failed; listening again")
+                    now = time.monotonic()
+                    slips = [t for t in slips if now - t < 600] + [now]
+                    if len(slips) > 8:
+                        self.bus.set(State.ERROR)
+                        self.bus.notify("Listening keeps failing; please restart Owen.")
+                        break
+                    self.mic.clear()
+                    await asyncio.sleep(2)
+                    continue
                 news = not first and self.attention.is_set()
                 try:
                     await asyncio.to_thread(self.hush.quiet)      # the hotkey, a wake word or news got us here

@@ -5,13 +5,14 @@ import logging
 import re
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 
 import numpy as np
 
 from owen.voice.audio import FRAME, RATE, Mic, rms
 
 log = logging.getLogger(__name__)
+GPU_RETRY_S = 600          # after the graphics card ran out of memory, try it again this much later
 
 # Things Whisper "hears" in silence or noise.
 HALLUCINATIONS = {
@@ -173,6 +174,9 @@ class STT:
         extra = vocabulary if isinstance(vocabulary, list) else [w.strip() for w in (vocabulary or "").split(",")]
         self.hotwords = ", ".join(dict.fromkeys(BASE_HOTWORDS + [str(w) for w in extra if w]))
         self.model = None
+        self._cpu_name = CPU_MODEL if model == "auto" else model
+        self._load = WhisperModel
+        self._gpu: tuple[str, float] | None = None    # the GPU model given up for now, and since when
         if device in ("auto", "cuda"):
             gpu_models = [GPU_MODEL, CPU_MODEL] if model == "auto" else [model]
             for name in gpu_models:
@@ -180,18 +184,41 @@ class STT:
                     self.model = WhisperModel(name, device="cuda", compute_type="float16")
                     self._warmup()
                     log.info("whisper %s on GPU", name)
+                    self._gpu_name = name
                     break
                 except Exception as e:  # noqa: BLE001 - CUDA missing / download failed -> next option
                     log.warning("GPU whisper %s unavailable (%s)", name, type(e).__name__)
                     self.model = None
         if self.model is None:
-            model = CPU_MODEL if model == "auto" else model
-            self.model = WhisperModel(model, device="cpu", compute_type="int8")
-            log.info("whisper %s on CPU int8", model)
+            self.model = WhisperModel(self._cpu_name, device="cpu", compute_type="int8")
+            log.info("whisper %s on CPU int8", self._cpu_name)
 
     def _warmup(self) -> None:
         segs, _ = self.model.transcribe(np.zeros(RATE, dtype=np.float32), language="en")
         list(segs)
+
+    def _hear(self, run: Callable[[Any], str]) -> str:
+        """Run a reading; when the graphics card is out of memory (other apps took it), go on on the processor for
+        a while instead of going deaf, and try the card again later."""
+        if self._gpu and time.monotonic() - self._gpu[1] > GPU_RETRY_S:
+            name, self._gpu = self._gpu[0], None
+            try:
+                model = self._load(name, device="cuda", compute_type="float16")
+                run(model)
+                self.model = model
+                log.info("whisper back on the GPU")
+            except Exception as e:  # noqa: BLE001 - still no room
+                log.info("GPU still busy (%s); staying on the CPU", type(e).__name__)
+                self._gpu = (name, time.monotonic())
+        try:
+            return run(self.model)
+        except RuntimeError as e:
+            if "out of memory" not in str(e).lower() and "cuda" not in str(e).lower():
+                raise
+            log.warning("whisper: %s - going on on the CPU for now", e)
+            self._gpu = (getattr(self, "_gpu_name", GPU_MODEL), time.monotonic())
+            self.model = self._load(self._cpu_name, device="cpu", compute_type="int8")
+            return run(self.model)
 
     def quick(self, audio: np.ndarray, hint: str = "") -> str:
         """A fast, strict read of a short clip: nothing it isn't sure about, and no hints it could repeat unless `hint`
@@ -199,21 +226,26 @@ class STT:
         peak = float(np.max(np.abs(audio))) if audio.size else 0.0
         if peak < 1e-3 or len(audio) < RATE // 4:
             return ""
-        segs, _ = self.model.transcribe(audio * min(30.0, 0.5 / peak), language="en", beam_size=1, vad_filter=True,
-                                        condition_on_previous_text=False, without_timestamps=True,
-                                        hotwords=hint or None)
-        text = " ".join(s.text.strip() for s in segs if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
+
+        def run(model: Any) -> str:
+            segs, _ = model.transcribe(audio * min(30.0, 0.5 / peak), language="en", beam_size=1, vad_filter=True,
+                                       condition_on_previous_text=False, without_timestamps=True, hotwords=hint or None)
+            return " ".join(s.text.strip() for s in segs if s.no_speech_prob < 0.6 and s.avg_logprob > -1.0).strip()
+        text = self._hear(run)
         return "" if is_hallucination(text) else text
 
     def transcribe(self, audio: np.ndarray) -> str:
         kw = dict(language="en", beam_size=self.beam_size, vad_filter=True,
                   vad_parameters={"min_silence_duration_ms": 700, "speech_pad_ms": 300},
                   condition_on_previous_text=False, initial_prompt=self.prompt)
-        try:  # bias Whisper toward the name so "Owen" isn't heard as "Omen" / "I win"
-            segs, _ = self.model.transcribe(audio, hotwords=self.hotwords, **kw)
-        except TypeError:  # older faster-whisper without hotwords
-            segs, _ = self.model.transcribe(audio, **kw)
-        text = " ".join(s.text.strip() for s in segs).strip()
+
+        def run(model: Any) -> str:
+            try:  # bias Whisper toward the name so "Owen" isn't heard as "Omen" / "I win"
+                segs, _ = model.transcribe(audio, hotwords=self.hotwords, **kw)
+            except TypeError:  # older faster-whisper without hotwords
+                segs, _ = model.transcribe(audio, **kw)
+            return " ".join(s.text.strip() for s in segs).strip()   # segments are made here, so errors land here
+        text = self._hear(run)
         return "" if is_hallucination(text) else text
 
 

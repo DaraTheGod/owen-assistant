@@ -187,7 +187,9 @@ class LLMClient:
                 if not resp.choices:
                     raise RuntimeError("empty response")
             except Exception as e:  # noqa: BLE001 - any provider error -> next model
-                errors.append(f"{spec}: {type(e).__name__}: {e}"[:300])
+                meta = (getattr(e, "body", None) or {}).get("metadata") if isinstance(getattr(e, "body", None), dict) else None
+                why = f" [{meta.get('provider_name', '')}: {str(meta.get('raw') or meta.get('reasons') or '')[:160]}]" if isinstance(meta, dict) else ""
+                errors.append(f"{spec}: {type(e).__name__}: {e}{why}"[:400])
                 log.warning("model %s failed: %s", spec, errors[-1])
                 continue
             cost = self._cost(model, resp.usage)

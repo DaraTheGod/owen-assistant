@@ -253,6 +253,20 @@ def foreground() -> int:
     return int(u.GetForegroundWindow() or 0)
 
 
+class _GUITHREADINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+
+
+def has_caret(hwnd: int = 0) -> bool:
+    """Does the window (default: the one in front) show a text cursor? Editors do; a web page being read doesn't."""
+    hwnd = hwnd or foreground()
+    info = _GUITHREADINFO(cbSize=ctypes.sizeof(_GUITHREADINFO))
+    tid = ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), None)
+    return bool(tid and ctypes.windll.user32.GetGUIThreadInfo(tid, ctypes.byref(info)) and info.hwndCaret)
+
+
 def focus_window(hwnd: int) -> bool:
     """Bring hwnd to the front so clicks and typing land in it."""
     u = ctypes.windll.user32

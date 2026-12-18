@@ -72,8 +72,15 @@ def best_match(query: str, names: list[str], cutoff: float = 0.75) -> str | None
         contains = sorted((n for n in names if any(norm(n[m.start():]).startswith(q) for m in re.finditer(r"\b\w", n))), key=len)
         if contains:
             return contains[0]
-    close = difflib.get_close_matches(q, list(by_norm), n=1, cutoff=cutoff)
-    return by_norm[close[0]] if close else None
+    said = [w for w in re.split(r"\W+", query) if w]
+    if len(said) > 1 and (rest := best_match(" ".join(said[1:]), names, cutoff=1.0)):
+        return rest                               # 'Microsoft Word' -> 'Word', 'Google Chrome' -> 'Chrome'
+    close = difflib.get_close_matches(q, list(by_norm), n=3, cutoff=cutoff)
+    for k in close:                               # every word said must be in the name: 'Microsoft Word' is not 'Microsoft To Do'
+        theirs = [norm(w) for w in re.split(r"\W+", by_norm[k]) if w]
+        if all(difflib.get_close_matches(norm(w), theirs, n=1, cutoff=0.75) for w in said):
+            return by_norm[k]
+    return None
 
 
 def start_menu_shortcuts() -> dict[str, Path]:

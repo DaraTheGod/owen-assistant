@@ -161,10 +161,18 @@ Fixed from these:
   The step result tells the model which tabs it opened. Rule 9 now says windows *and* tabs; "save work before you finish" is gone.
 - Live, in my own Chrome window: the new tab was found and closed, the first tab stayed, the YouTube app was untouched. 550 tests pass.
 
+## Word editing, live (2026-12-18)
+- First run: 221 s, $0.045, typos ("Slep", "mod"). Word's page calls itself read-only, so `type_text` refused and the model
+  typed with key chords (`s+l+e+e+p` loses the second e). It also opened Microsoft To Do: "Microsoft Word" fuzzy-matched it.
+- Fixes: a read-only document with a text cursor in its window counts as editable (`_input.has_caret`); `press_keys` refuses
+  chords with two or more letters and points to `type_text`; `best_match` tries the name without its first word ("Word") and
+  only accepts a fuzzy match when every word said is in the name. Model errors now log the provider's reason.
+- Second run: 36 s, $0.003, clean document (bold centered title, three bullets), left unsaved for review; closed after with Don't save.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
-   - Goals to run next: a poster with Photopea (Photoshop is not installed; a first try ran out of rounds); Settings; Word editing.
+   - Goals to run next: a poster with Photopea (Photoshop is not installed; a first try ran out of rounds).
      Close every window after each live test: the laptop has little free memory.
    - MCP servers as extra tools: small stdio client (no new package), read-only tools free, the rest asks first. Ask the user which.
    - Music/video understanding and live screen text: ask the user first (cost, privacy).
@@ -172,7 +180,7 @@ Fixed from these:
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **ef74f42** (2026-12-18). Local, not pushed: the tab-closing commit after it.
+- Pushed up to: **ef74f42** (2026-12-18). Local, not pushed: the tab-closing and Word commits after it.
 
 ## Known issues / notes
 - Music and videos: `voice/over_media.py` looks for the name every 0.7 s while a player is on (local Whisper with "Owen" as hint),

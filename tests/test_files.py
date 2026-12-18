@@ -74,6 +74,13 @@ def test_is_the_app_there(monkeypatch) -> None:
     assert "can't find an app called Photoshop" in system.open_app("Photoshop")      # no blind typing into Start
 
 
+def test_a_shared_maker_name_is_not_a_match() -> None:
+    names = ["Microsoft To Do", "Word", "Spotify", "Microsoft Teams"]
+    assert system.best_match("Microsoft Word", names) == "Word"
+    assert system.best_match("Microsoft Paint", ["Microsoft To Do", "Microsoft Teams"]) is None
+    assert system.best_match("spotfy", names) == "Spotify" and system.best_match("teams", names) == "Microsoft Teams"
+
+
 @pytest.mark.parametrize("title", ["id_rsa - Notepad", "server.pem - Visual Studio Code"])
 def test_a_file_with_keys_is_never_photographed(monkeypatch, title: str) -> None:
     from owen.skills import _operator as op

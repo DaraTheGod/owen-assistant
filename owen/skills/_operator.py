@@ -441,9 +441,11 @@ class Hands:
             password = bool(el.CurrentIsPassword)
             value = "" if password else str(el.GetCurrentPropertyValue(30045) or "")
             r = el.CurrentBoundingRectangle
-            return Control(int(el.CurrentControlType), el.CurrentName or "",
-                           (r.left, r.top, r.right, r.bottom), value, True, password,
-                           readonly=el.GetCurrentPropertyValue(30046) is True)
+            kind = int(el.CurrentControlType)
+            # Word's page calls itself read-only; a text cursor in the window says it's being edited.
+            readonly = el.GetCurrentPropertyValue(30046) is True and not (kind == 50030 and _input.has_caret())
+            return Control(kind, el.CurrentName or "", (r.left, r.top, r.right, r.bottom), value, True, password,
+                           readonly=readonly)
         except Exception:  # noqa: BLE001
             return None
 
@@ -850,6 +852,9 @@ class Operator:
             return f"Error: unknown key {e.args[0]}."
         if any(k in ("win", "windows") for k in keys):
             return "Error: the Windows key is not allowed. Use open_app."
+        if sum(len(k) == 1 for k in keys) > 1 or len(keys) > 4:
+            return ("Error: press_keys presses its keys all at once, so letters get lost. To write text use type_text "
+                    "(leave n and x,y out to type where the cursor is).")
         if "enter" in keys and self.view.process in _COMMAND_LINES:
             return "Error: running commands in a terminal is not allowed here."
         what = f"pressed {'+'.join(keys)}"

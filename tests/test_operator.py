@@ -117,6 +117,16 @@ async def test_searches_in_any_language_without_word_lists():
     assert asked == [] and llm.calls[0][0] == "control"
 
 
+async def test_letters_pressed_together_are_refused():
+    """'s+l+e+e+p' as one chord loses the second e; the model is sent to type_text."""
+    hands = FakeHands()
+    llm = FakeLLM(call("press_keys", {"keys": "s+l+e+e+p", "effect": "none"}),
+                  call("press_keys", {"keys": "ctrl+shift+s", "effect": "none"}), finish())
+    await op(llm, Screen(view(edit("Name"))), hands).run()
+    assert hands.log == [("press", "ctrl", "shift", "s")]
+    assert any("use type_text" in str(m.get("content")) for m in llm.calls[1][1] if m.get("role") == "tool")
+
+
 async def test_model_gets_picture_and_controls_and_old_pictures_are_dropped():
     llm = FakeLLM(call("wait", {"seconds": 0}), finish())
     await op(llm, Screen(view(edit("Name", value="Dara"))), FakeHands()).run()

@@ -66,6 +66,8 @@ voice:
   barge_in: true          # talk over Owen to stop him
   remove_own_sound: true  # take music and videos playing on this laptop out of the microphone, so you are heard over them
   pause_media: true       # pause music and videos while you talk to Owen, and go on afterwards
+  duck_media: true        # music and videos go down while Owen talks, and back up after
+  duck_level: 0.2         # how far down: 0.2 = a fifth of their volume
   stt_model: auto         # auto = large-v3-turbo on an NVIDIA GPU (one-time ~1.6 GB download), else small.en
   stt_device: auto        # auto = try NVIDIA GPU, fall back to CPU
   finished_silence_seconds: 1.2  # enough quiet when the sentence sounds finished (raise if Owen cuts you off)

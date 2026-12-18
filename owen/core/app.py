@@ -239,6 +239,8 @@ class Owen:
         self.interrupted = False             # the user talked over the last thing Owen said
         self._work: asyncio.Task | None = None   # the request being worked on
         self.hush = Hush(cfg.get("voice", {}).get("pause_media", True))     # quiet while the user talks to him
+        self.duck: Any = None                # other sound lower while Owen talks (voice mode)
+        self._duck_later: asyncio.Task | None = None
         self.voice_mode = False
         self.agent = Agent(self.llm, self.tools, self.memory, cfg, confirm=self.confirm, notify=self.notify)
         self.agent.profile = self.profile
@@ -452,10 +454,13 @@ class Owen:
                 if started_before:
                     started_before(*a)
             self.tts.on_start = started
+            lowering = self._duck_down()     # music goes down while the first sentence is being fetched
             try:
                 await self.tts.speak(text)
             finally:
                 self.tts.on_start = started_before
+                if lowering is not None:
+                    self._duck_later = asyncio.create_task(self._duck_up(lowering))
                 if not self.interrupted:     # room echo lingers briefly after playback; stay deaf a bit longer
                     await asyncio.sleep(float(self.vcfg.get("echo_tail_seconds", 0.45)))
                 self.last_said, self.last_said_at = text, time.monotonic()
@@ -467,6 +472,24 @@ class Owen:
                 if barge:
                     barge.ref.end()
                 self.bus.level(0.0)
+
+    def _duck_down(self):  # noqa: ANN202 - Future | None
+        """Lower the other sound for this reply; a pending 'back up' from the last reply is called off."""
+        duck = getattr(self, "duck", None)
+        if duck is None:
+            return None
+        if (later := getattr(self, "_duck_later", None)) and not later.done():
+            later.cancel()
+        return duck.down()
+
+    async def _duck_up(self, lowering, after: float = 0.7) -> None:  # noqa: ANN001
+        """The sound comes back a moment after Owen stops, so it doesn't bounce between two replies."""
+        try:
+            await asyncio.wrap_future(lowering)
+            await asyncio.sleep(after)
+        except asyncio.CancelledError:
+            return                           # Owen talks again: it stays down
+        await asyncio.wrap_future(self.duck.up())
 
     def _watch_for_user(self, state: State, saying: str = ""):  # noqa: ANN202
         """While Owen talks, listen for the user talking over him (his own voice is subtracted)."""
@@ -798,6 +821,10 @@ class Owen:
         v = self.vcfg
         self.tts = TTS(v.get("tts_voice", "en-GB-RyanNeural"), v.get("tts_rate", "+0%"),
                        v.get("output_device"), on_level=self.bus.level, store=DATA / "voice")
+        if v.get("duck_media", True):
+            from owen.voice.duck import Duck
+            self.duck = Duck(float(v.get("duck_level", 0.2)), DATA / "ducked.json")
+            self.duck.recover()              # sound left low by an Owen that stopped mid-sentence goes back up
         self.mic = Mic(v.get("input_device"))
         self.mic.start()
         if v.get("remove_own_sound", True):

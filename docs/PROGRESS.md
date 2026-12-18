@@ -230,7 +230,10 @@ Fixed from these:
   wait 3 s + 0.15 s per second of speech (max 10 s); clips up to 70 s go to the cloud. The installed config.yaml was
   updated too (the installer keeps it).
 - Still to do, in order:
-  1. Lower music (~20 %) while Owen speaks, then bring it back (the report was spoken over the song at full volume).
+  1. ~~Lower music while Owen speaks~~ done: `voice/duck.py` lowers every app that is playing (not Owen) to 20 % of
+     its own volume in Windows' per-app mixer while Owen talks, and puts it back 0.7 s after his last reply (not if
+     the user changed that volume meanwhile). One COM thread of its own; `data/ducked.json` restores sound left low by
+     an Owen that stopped mid-sentence. Config `duck_media`, `duck_level`. Checked on the real mixer: 1.0 -> 0.2 -> 1.0.
   2. "My favorite song" unknown: ask once, then remember (it guessed a popular Cambodian song).
   3. play_on_youtube: when typing in the YouTube app fails it silently falls back to Chrome; wait for the app and
      retry there; the ad watcher must follow the window that really plays.

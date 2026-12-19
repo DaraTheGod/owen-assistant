@@ -8,26 +8,36 @@ import pytest
 from owen.skills import _operator, system, ui
 
 
-@pytest.mark.parametrize("goal, picture", [
-    ("go to any website and draw a simple lighthouse for me", True),
-    ("make it more detailed and add some colour to the drawing", True),
-    ("paint me a cat", True),
-    ("draw a house in Paint", False),                # the user named Paint: their choice
-    ("open the drawing tool in mspaint", False),
-    ("open YouTube and play lofi", False),
+@pytest.mark.parametrize("goal, picture, app", [
+    ("go to any website and draw a simple lighthouse for me", True, ""),
+    ("add more detail and some colour to it", True, ""),
+    ("paint me a cat", True, ""),
+    ("draw me a camera on a wooden table", True, ""),   # an app is called Camera; that doesn't make it the place
+    ("sketch a city skyline at night", True, ""),
+    ("make me a picture of two dogs playing", True, ""),
+    ("draw a house in Paint", True, "Paint"),           # made at once, then opened in the app they named
+    ("draw a logo in Krita", True, "Krita"),
+    ("draw a flower in Paint by hand", False, "Paint"),  # they want to see it drawn: the screen does that
+    ("open the drawing tool in mspaint", False, "Paint"),
+    ("open my drawing in Krita and crop it", False, "Krita"),   # their own file, not a new picture
+    ("open YouTube and play lofi", False, ""),
 ])
-def test_what_counts_as_a_picture(goal, picture):
-    assert ui.drawing_goal(goal) is picture
+def test_what_counts_as_a_picture(goal, picture, app, monkeypatch):
+    from owen.skills import system
+    monkeypatch.setattr(system, "apps_named_in", lambda t: [a for a in ("Krita", "Camera", "Paint")
+                                                            if a.lower() in t.lower()])
+    assert ui.drawing_goal(goal) is picture and ui.picture_app(goal) == app
 
 
-async def test_computer_task_hands_pictures_to_the_drawing_tool():
-    ran: list = []
+async def test_computer_task_hands_pictures_to_the_drawing_tool(monkeypatch):
+    from owen.skills import system
+    monkeypatch.setattr(system, "apps_named_in", lambda t: ["Krita"] if "krita" in t.lower() else [])
     ctx = {"tools": {"make_design": object()}}
     t = next(t for t in ui.setup(ctx) if t.name == "computer_task")
-    import owen.skills.ui as uimod
     out = await t.run({"goal": "close the terminal and draw a simple lighthouse"})
-    assert "make_design" in out and not ran
-    assert uimod.drawing_goal("draw a simple lighthouse")
+    assert "make_design" in out and "pass that as open_in" in out
+    out = await t.run({"goal": "draw a fox in Krita"})
+    assert "open_in='Krita'" in out
 
 
 @pytest.mark.parametrize("goal, app, closes", [

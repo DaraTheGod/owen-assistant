@@ -328,7 +328,16 @@ Fixed from these:
   67 s (was ~400 calls, 3.3 M tokens, never clean). Fixes found on the way: the design model ran out of room twice
   (it thought ~5 k tokens first): the SVG must stay compact, a cut-off reply keeps its complete part, and the design
   route thinks only briefly (`THINK_LESS`).
-- Still to do: a gentle build and install.
+- For any task, not just the lighthouse: also live-tested a cat on a sofa (76 s, $0.031), a coffee-sale poster (73 s,
+  $0.030), "open Calculator and work out 245 times 18" (12 s, 3 screen looks, $0.0013; Owen then learned by itself
+  that typing is faster than clicking) and a web question (8 s, with its source). Prompt examples no longer lean on
+  lighthouse parts.
+- For any app or website, not just Photopea: make_design takes `open_in`. Installed apps get the picture opened in
+  them (vector editors the SVG, others a PNG made with Qt); Store apps without a command are opened and the screen
+  opens the file; a website or web app (Canva, Figma...) gets the files and the steps to upload them. The check looks at
+  the picture itself, so it works for every app. "Draw X in Paint" = made at once, opened in Paint (live: 46 s,
+  $0.022); the mouse draws only when the owner asks for drawing by hand.
+- Installed build: d24f6c6 (16:44). Needs a rebuild for the any-app work.
 - Known: one test (`test_a_background_job_asks_before_it_sends_and_default_is_no`) timed out once while the laptop was
   busy (suite took 172 s instead of 50 s); it passes on its own and in the next full run.
 

@@ -177,13 +177,38 @@ SETTINGS_PAGES: dict[str, str] = {
 }
 
 
-_DRAW = re.compile(r"\b(draw|drawing|sketch|illustrat\w*|paint (me|a|an|some)|picture of|make (me )?(a |an )?(picture|image))\b", re.I)
-_IN_PAINT = re.compile(r"\b(in|with|using|open)\s+(ms\s+|microsoft\s+)?paint\b|\bmspaint\b", re.I)
+# A NEW picture asked for: "draw (me) a...", "sketch...", "a drawing/picture of...". Not "open my drawing", "the drawing tool".
+_DRAW = re.compile(r"\b(draw|sketch|illustrate)\s+(me\s+)?(a|an|some|the|my|\d+)\b|\b(drawing|picture|image|illustration) of\b"
+                   r"|\bpaint (me|a|an|some)\b|\bmake (me )?(a |an )?(picture|image|drawing|illustration)\b"
+                   r"|\b(more|add)\s+(detail|colou?r)", re.I)
+# Drawing with the mouse only when that is what the owner wants to see.
+_BY_HAND = re.compile(r"\b(by hand|with the mouse|free\s?hand|stroke by stroke|brush strokes?)\b", re.I)
 
 
 def drawing_goal(goal: str) -> bool:
-    """A picture to be drawn (not 'the drawing tool' in Paint, which the user asked for by name)."""
-    return bool(_DRAW.search(goal)) and not _IN_PAINT.search(goal)
+    """A new picture to be drawn: make_design makes it at once (and opens it in the app the owner named)."""
+    return bool(_DRAW.search(goal)) and not _BY_HAND.search(goal) and not _EDIT.search(goal)
+
+
+_EDIT = re.compile(r"\b(my|this|the existing|the open)\s+(drawing|picture|image|photo|file)\b", re.I)
+
+
+def picture_app(goal: str) -> str:
+    """The installed app the owner named for the picture ('... in Krita', 'using Paint'), or ''. Not any app whose name
+    happens to be a word of the picture ('draw me a camera')."""
+    low = " ".join(re.findall(r"[a-z0-9+#]+", goal.lower()))
+    if re.search(r"\b(in|with|using|on|open)( ms| microsoft)? paint\b|\bmspaint\b", low):
+        return "Paint"
+    try:
+        from owen.skills import system
+        apps = system.apps_named_in(goal)
+    except Exception:  # noqa: BLE001
+        return ""
+    for app in apps:
+        name = " ".join(p for p in re.findall(r"[a-z0-9+#]+", app.lower()) if p not in ("desktop", "app", "microsoft"))
+        if re.search(rf"\b(in|with|using|on|open)( the)? {re.escape(name)}\b", low):
+            return app
+    return ""
 
 
 def settings_uri(page: str) -> str:
@@ -239,8 +264,11 @@ def setup(context: dict) -> list[Tool]:
         if drawing_goal(goal) and tools is not None and tools.get("make_design") is not None:
             # 2026-12-19: a lighthouse drawn stroke by stroke with the mouse took 7 tries, 390 screen looks and never
             # got clean. make_design draws the whole picture at once and checks it.
+            app = picture_app(goal)
+            where = (f" and open_in={app!r}" if app else
+                     " (if the owner named an app or website for it, pass that as open_in)")
             return ("Not done: computer_task doesn't draw pictures. Call make_design with the picture's full brief "
-                    "(what it shows, details, colours); do any other part of the request with its own tool.")
+                    f"(what it shows, details, colours){where}; do any other part of the request with its own tool.")
         jobs = context.get("jobs")
         if background and jobs:
             job = jobs.start(f"Computer task: {goal[:40]}", lambda: run_task(context, goal))

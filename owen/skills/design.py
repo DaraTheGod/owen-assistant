@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import re
 import time
 import urllib.parse
@@ -34,8 +35,9 @@ First decide what it is
   and centred, a background (sky, ground, water...) that fills the canvas, then the details the brief asks for. Build each
   object from clean shapes with real proportions (a tower tapers, a roof sits on its walls, windows line up), layered back
   to front. Colour: a harmonious palette of 4 to 7 colours with light and shade (a darker side, a highlight); simple
-  line-art only if the brief asks for black and white. "More detail" means more parts that belong (stripes, windows,
-  railing, rocks, waves, light beams, birds, clouds), never random marks.
+  line-art only if the brief asks for black and white. "More detail" means more parts that belong to THAT subject and
+  its setting (a house: windows, a door, a chimney, a path; a cat: whiskers, fur markings, a collar; a city: lit
+  windows, street lamps), never random marks.
 - A DESIGN (poster, flyer, banner, logo, post, card, menu, mockup): follow the style the brief names faithfully: its
   typical colours, shapes, type, spacing and layout, as a designer who knows it well would. No style named? Choose one
   that suits the subject and say it in a comment at the top. Real, finished content: a strong headline, a short supporting
@@ -251,9 +253,120 @@ async def _look_at_photopea(context: dict, brief: str) -> str:
     return "" if re.match(r"\W*ok\b", verdict, re.I) or not verdict else verdict[:1200]
 
 
+# ---------------------------------------------------------------- any app or website, not only Photopea
+# Apps and sites that edit vector files get the SVG (every shape a layer); everything else gets a PNG picture.
+VECTOR = re.compile(r"inkscape|illustrator|affinity|corel|krita|gimp|figma|canva|penpot|vectr|boxy|express|lunacy|"
+                    r"sketch|photopea|draw\.io|excalidraw|libreoffice|word|powerpoint", re.I)
+_qt_app: Any = None
+
+
+def render_png(svg: str, path: Path, width: int = 0) -> Path:
+    """The design as a PNG picture (for apps and sites that don't take SVG, and for checking it)."""
+    from PySide6.QtCore import QByteArray
+    from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter
+    from PySide6.QtSvg import QSvgRenderer
+    global _qt_app
+    if QGuiApplication.instance() is None:        # typed mode has no window app; fonts need one
+        _qt_app = QGuiApplication(["owen"])
+    r = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+    size = r.defaultSize()
+    w = width or size.width()
+    h = round(w * size.height() / max(1, size.width()))
+    img = QImage(w, h, QImage.Format.Format_ARGB32)
+    img.fill(QColor("white"))
+    p = QPainter(img)
+    r.render(p)
+    p.end()
+    img.save(str(path))
+    return path
+
+
+def _shell_open(program: Path, file: Path) -> None:
+    """Open `file` with a program or its Start-menu shortcut, as 'Open with' would."""
+    import ctypes
+    ok = ctypes.windll.shell32.ShellExecuteW(None, "open", str(program), f'"{file}"', None, 1)
+    if ok <= 32:
+        raise OSError(f"couldn't start {program.name} ({ok})")
+
+
+def hand_off(app: str, svg_path: Path, png_path: Path) -> tuple[str, str]:
+    """Open the design in the app the owner named. Returns ('opened', app name), ('screen', what is left to do on the
+    screen) or ('web', what to do on the website)."""
+    from owen.skills import system
+    f = svg_path if VECTOR.search(app) else png_path
+    links = system.start_menu_shortcuts()
+    if name := system.best_match(app, list(links)):
+        _shell_open(links[name], f)
+        return "opened", name
+    aliases = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WindowsApps"   # Store apps' own commands
+    for exe in [*system.PROCESS_NAMES.get(app.lower().strip(), []), system.norm(app)]:
+        if exe and (aliases / f"{exe}.exe").exists():
+            _shell_open(aliases / f"{exe}.exe", f)
+            return "opened", app
+    apps = system.start_apps()
+    if name := system.best_match(app, list(apps)):
+        system.launch(f"shell:AppsFolder\\{apps[name]}")
+        return "screen", (f"{name} is opening, but it can't be handed the file directly: open {f} in it with "
+                          "computer_task (its Open or Import command, then type the path).")
+    both = f"{svg_path} (vector, every shape a layer) and {png_path} (picture)"
+    return "web", (f"{app} isn't installed here, so it is a website or web app: open it (open_website, in the owner's "
+                   f"own browser if it needs their login), then upload the file with computer_task (its Upload, Import "
+                   f"or Open button; type the path in the file box). Files: {both}.")
+
+
+LOOK_FILE = """This is a design that was just made. The brief was: {brief}
+""" + LOOK.split("\n", 2)[2]
+
+
+async def _look_at_png(context: dict, brief: str, png: Path) -> str:
+    """The same art-director check, on the picture itself (whatever app it goes to)."""
+    shot = base64.b64encode(png.read_bytes()).decode()
+    res = await context["llm"].chat("vision", [{"role": "user", "content": [
+        {"type": "text", "text": LOOK_FILE.format(brief=brief)},
+        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{shot}"}}]}], essential=False)
+    verdict = text_of(res)
+    return "" if re.match(r"\W*ok\b", verdict, re.I) or not verdict else verdict[:1200]
+
+
+async def _make_for(context: dict, brief: str, change: str, app: str, did: str,
+                    look: Callable[..., Awaitable[str]] | None, handoff: Callable[..., tuple[str, str]]) -> str:
+    """Make it, check the picture, fix once - then open it once in the app (or say how to get it to the website)."""
+    llm = context["llm"]
+    svg, fixed, png = "", "", None
+    for round_ in range(2):
+        messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content":
+                    REVISE.format(change=change, svg=_last["svg"]) if change else f"Brief: {brief}"}]
+        try:
+            svg = await _write(llm, messages)
+        except ValueError as e:
+            if round_:
+                break
+            return f"I couldn't make the design ({e})."
+        path = save(svg, brief)
+        png = render_png(svg, path.with_suffix(".png"))      # quick; here, so typed mode makes its Qt app in its own thread
+        _last.update(svg=svg, brief=brief, path=path)
+        problems = await (look or _look_at_png)(context, brief, png) if round_ == 0 else ""
+        if not problems:
+            break
+        log.info("design: fixing what the check found: %s", problems[:200])
+        change, fixed = f"An art director checked it and asks for these fixes:\n{problems}", problems
+    path = _last["path"]
+    try:
+        kind, what = await asyncio.to_thread(handoff, app, path, png)
+    except Exception as e:  # noqa: BLE001
+        log.warning("design: couldn't open it in %s: %s", app, e)
+        kind, what = "screen", f"It didn't open in {app} ({type(e).__name__}): open {path} or {png} in it with computer_task."
+    checked = f" I checked it and fixed: {fixed[:300]}." if fixed else " I checked it."
+    head = f"{did} the design ({summary(svg)}).{checked} Files: {path} and {png} (Owen's data folder)."
+    if kind == "opened":
+        return f"{head} It is open in {what}. For more changes call make_design with `change` (and the same open_in)."
+    return f"{head} Not open yet: {what}"
+
+
 async def make_design(context: dict, brief: str, change: str = "",
                       opener: Callable[..., Awaitable[str]] | None = None,
-                      look: Callable[[dict, str], Awaitable[str]] | None = None) -> str:
+                      look: Callable[..., Awaitable[str]] | None = None, open_in: str = "",
+                      handoff: Callable[..., tuple[str, str]] | None = None) -> str:
     llm = context.get("llm")
     if llm is None:
         return "I can't design without a model."
@@ -265,6 +378,9 @@ async def make_design(context: dict, brief: str, change: str = "",
     if change:
         brief = _last["brief"]
     did = "Changed" if change else "Made"
+    app = " ".join((open_in or "").split())
+    if app and "photopea" not in app.lower():
+        return await _make_for(context, brief, change, app, did, look, handoff or hand_off)
     open_it = opener or _open_in_photopea
     look = look or (_look_at_photopea if opener is None else None)
     svg, fixed = "", ""
@@ -319,16 +435,18 @@ async def _write(llm: Any, messages: list[dict]) -> str:
 
 
 def setup(context: dict) -> list[Tool]:
-    async def design_t(brief: str = "", change: str = "") -> str:
-        return await make_design(context, brief, change)
+    async def design_t(brief: str = "", change: str = "", open_in: str = "") -> str:
+        return await make_design(context, brief, change, open_in=open_in)
 
     return [tool("make_design",
-                 "Draw or design anything visual - a drawing or picture of anything (a lighthouse, a house, an animal, "
-                 "a scene), an illustration, poster, flyer, banner, logo, social post, card, menu, UI mockup - in any "
-                 "style, and open it in Photopea as editable layers. The whole picture is made at once and checked, "
-                 "never stroke by stroke. Give the whole brief: what it shows, details, style, colours, size. To adjust "
-                 "the last one, give only `change` (e.g. 'add colour', 'more detail', 'bigger title').",
+                 "Draw or design anything visual - a drawing or picture of anything (an animal, a place, a scene), an "
+                 "illustration, poster, flyer, banner, logo, social post, card, menu, UI mockup - in any style. The whole "
+                 "picture is made at once and checked, never stroke by stroke, then opened where the owner wants it: "
+                 "Photopea as editable layers by default, or any app or website they name (open_in: Paint, Krita, "
+                 "Inkscape, Illustrator, Canva, Figma...). Give the whole brief: what it shows, details, style, colours, "
+                 "size. To adjust the last one, give only `change` (e.g. 'add colour', 'more detail', 'bigger title').",
                  {"brief": {"type": "string", "description": "What to design, with every detail the owner gave"},
-                  "change": {"type": "string", "description": "Only for fixing the last design: what to change"}},
+                  "change": {"type": "string", "description": "Only for fixing the last design: what to change"},
+                  "open_in": {"type": "string", "description": "The app or website the owner named for it; empty = Photopea"}},
                  safety=Safety.NOTIFY,
                  describe=lambda a: f"Design: {(a.get('change') or a.get('brief') or '')[:60]}")(design_t)]

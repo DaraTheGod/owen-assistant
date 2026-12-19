@@ -68,6 +68,51 @@ async def test_the_design_model_thinks_only_briefly(tmp_path) -> None:
     assert sent[0]["extra_body"]["reasoning"] == {"effort": "low"} and "reasoning" not in sent[1]["extra_body"]
 
 
+SMALL = ('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">'
+         '<rect width="400" height="300" fill="#9fd3f0"/><circle id="sun" cx="200" cy="150" r="60" fill="#fc3"/></svg>')
+
+
+async def test_any_app_not_only_photopea(monkeypatch, tmp_path) -> None:
+    """The owner names the app: the picture is made and checked first, then opened there once."""
+    monkeypatch.setattr(design, "DATA", tmp_path)
+    opened, looked = [], []
+
+    def handoff(app, svg_path, png_path):
+        opened.append((app, svg_path.suffix, png_path.read_bytes()[:4]))
+        return "opened", "Krita"
+
+    async def look(context, brief, png):
+        looked.append(png.suffix)
+        return ""
+    out = await design.make_design({"llm": FakeLLM(reply(SMALL))}, "a sun", open_in="Krita", look=look, handoff=handoff)
+    assert opened == [("Krita", ".svg", b"\x89PNG")] and looked == [".png"]
+    assert "It is open in Krita" in out and "sun" in out
+
+
+@pytest.mark.parametrize("app, kind, file", [("Krita", "opened", ".svg"), ("Paint", "opened", ".png"),
+                                             ("Canva", "web", None)])
+def test_handing_off_to_apps_and_websites(monkeypatch, tmp_path, app, kind, file) -> None:
+    from owen.skills import system
+    started: list = []
+    monkeypatch.setattr(system, "start_menu_shortcuts", lambda: {"Krita": tmp_path / "Krita.lnk"})
+    monkeypatch.setattr(system, "start_apps", lambda: {})
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    (tmp_path / "Microsoft" / "WindowsApps").mkdir(parents=True)
+    (tmp_path / "Microsoft" / "WindowsApps" / "mspaint.exe").write_text("")      # Paint's own command
+    monkeypatch.setattr(design, "_shell_open", lambda program, f: started.append((program.name, f.suffix)))
+    got, what = design.hand_off(app, tmp_path / "x.svg", tmp_path / "x.png")
+    assert got == kind
+    if file:
+        assert started and started[0][1] == file
+    else:                                          # a website: told how to upload it, nothing started
+        assert not started and "upload" in what and "x.svg" in what and "x.png" in what
+
+
+def test_a_picture_file_is_made_for_apps_without_svg(tmp_path) -> None:
+    png = design.render_png(SMALL, tmp_path / "a.png")
+    assert png.read_bytes()[:4] == b"\x89PNG"
+
+
 def test_photopea_gets_the_design_in_its_address() -> None:
     url = design.photopea_url('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
     files = json.loads(urllib.parse.unquote(url.split("#", 1)[1]))["files"]

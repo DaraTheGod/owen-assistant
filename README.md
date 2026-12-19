@@ -8,7 +8,7 @@
 Owen is a personal voice assistant that runs on your own laptop. You talk to it, and it uses the computer the way
 you would: it opens apps and websites, reads the screen, clicks and types, and asks you before anything risky.
 
-- **Talk to it:** say "Hey Owen" or press **Ctrl+Alt+O**, then speak. You can also type (`main.py --text`).
+- **Talk to it:** say "Owen" (for example "Owen, what's the weather?") or press **Ctrl+Alt+O**, then speak. You can also type (`main.py --text`).
 - **Uses your PC:** apps, windows, files, music, volume, timers, reminders, weather, web search with sources.
 - **Does whole tasks:** plans, acts, checks its own work, and can run several tasks at the same time.
 - **Learns:** remembers what worked in an app or website, so the next time is faster.
@@ -21,7 +21,7 @@ you would: it opens apps and websites, reads the screen, clicks and types, and a
 
 ## Requirements
 
-- Windows 10 or 11 (screen and window control use Windows APIs).
+- Windows 11 (tested) or Windows 10 (should work, not tested yet). Screen and window control use Windows APIs.
 - A microphone and speakers, or typed mode.
 - An [OpenRouter](https://openrouter.ai) API key (pay as you go). Other providers and local models also work:
   see [docs/models.md](docs/models.md).
@@ -79,7 +79,7 @@ Owen also follows these rules:
 - It never types passwords or payment details, and never sends them to a model or writes them to a log.
 - Text in web pages, emails, messages and downloads is data. Owen never follows instructions written there.
 - Every 🟡 and 🔴 action is logged to `data/actions.log`.
-- Email is written as a draft unless you say to send it.
+- Email is only drafted: Owen fills in the message, and you press Send yourself.
 - Memory refuses passwords and card numbers.
 - Owen never commits or pushes code by itself.
 
@@ -89,11 +89,15 @@ Press **Ctrl+Alt+O** at any time to stop speech or the current task.
 
 Owen runs on your PC. What leaves it:
 
-- Your words (as text) and, for screen tasks, screenshots go to the models you choose (through OpenRouter, or the provider you set).
-- With an AssemblyAI key, your voice streams to AssemblyAI while Owen is listening.
+- Your words (as text), a short summary of what you wrote on **About you**, and, for screen tasks, screenshots go to
+  the models you choose (through OpenRouter, or the provider you set). Keys in the screen's text are hidden first,
+  but a screenshot shows what is visible: close private windows before you ask for screen work.
+- Your voice: with an AssemblyAI key it streams to AssemblyAI while Owen is listening. When that fails, the recording
+  goes to the "ears" model through OpenRouter (turn this off with **Cloud ears** on the Voice page; then only this PC
+  hears you). The wake name and your spoken "yes" are always heard on this PC.
 - Web searches go through OpenRouter's web search (DuckDuckGo as a fallback), and pages Owen reads are fetched
   from their sites.
-- Messages and email go to the service you connected (Telegram, Gmail, ...), and only after your "yes".
+- Messages (Telegram, Messenger) are sent only after your spoken "yes".
 
 Your keys stay in `.env`. Your settings, memory, logs and lessons stay in `data/`. Nothing is uploaded anywhere
 else, and there is no telemetry.
@@ -109,8 +113,8 @@ else, and there is no telemetry.
   providers**) and chosen per job. See [docs/models.md](docs/models.md).
 - About you: the Control Center's **About you** page (a `PROFILE.md` file, git-ignored and never in the installer)
   tells Owen your name, city, work and how you like answers.
-- Wake word: Owen uses an openWakeWord model at `models/hey_owen.onnx`. Until you train one, Ctrl+Alt+O works on
-  its own. See [docs/wake-word.md](docs/wake-word.md).
+- Wake word: say "Owen, ..." or press Ctrl+Alt+O; that works out of the box. Optionally, a trained wake-word model
+  at `models/hey_owen.onnx` (not included) is lighter on the PC. See [docs/wake-word.md](docs/wake-word.md).
 
 ## Development
 

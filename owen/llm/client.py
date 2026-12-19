@@ -35,6 +35,9 @@ REASONING = {"xiaomi/mimo-v2.6-flash": {"enabled": False}, "qwen/qwen3.8-omni-fl
              "meta/muse-ember-1.1": {"effort": "minimal"}}
 # Planning a whole task and judging its result are worth a moment of thought.
 THINK_MORE = {"task": {"effort": "low"}, "check": {"effort": "low"}}
+# Routes whose model (any model) should think only briefly. 2026-12-19: the design model thought ~5,000 tokens before an
+# 8 KB picture, 86 s, and twice ran out of room before the picture was written.
+THINK_LESS = {"design": {"effort": "low"}}
 
 
 class BudgetExceeded(RuntimeError):
@@ -188,6 +191,8 @@ class LLMClient:
                 if model in REASONING:
                     more = THINK_MORE.get(route) if "effort" in REASONING[model] else None
                     kwargs["extra_body"]["reasoning"] = more or REASONING[model]
+                elif route in THINK_LESS:
+                    kwargs["extra_body"]["reasoning"] = THINK_LESS[route]
             start = time.monotonic()
             try:
                 # the library's timeout restarts with every byte (keep-alives), so the whole call gets a limit too

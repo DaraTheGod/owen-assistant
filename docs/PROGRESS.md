@@ -324,7 +324,11 @@ Fixed from these:
 - Done (item 7): Dashboard shows today and this month: cost, tokens, calls, and tokens by kind of work (screen, talk,
   tasks, hearing...), from `llm/usage.py`. Every request (voice and typed) counts its own calls and logs one line when it
   ends: "request cost: N AI calls, T tokens, $C, S s, L screen looks - <request>".
-- Still to do from the plan: a live lighthouse test, then a gentle build and install.
+- Live test (docs/reports/2026-12-19-lighthouse.md): the same lighthouse now takes 4 AI calls, 36 k tokens, $0.029,
+  67 s (was ~400 calls, 3.3 M tokens, never clean). Fixes found on the way: the design model ran out of room twice
+  (it thought ~5 k tokens first): the SVG must stay compact, a cut-off reply keeps its complete part, and the design
+  route thinks only briefly (`THINK_LESS`).
+- Still to do: a gentle build and install.
 - Known: one test (`test_a_background_job_asks_before_it_sends_and_default_is_no`) timed out once while the laptop was
   busy (suite took 172 s instead of 50 s); it passes on its own and in the next full run.
 

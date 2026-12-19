@@ -36,6 +36,38 @@ def test_unusable_replies_are_refused(bad: str) -> None:
         design.clean_svg(bad)
 
 
+LIGHTHOUSE_CUT = ('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">\n'
+                  '<rect id="sky" width="1200" height="900" fill="#9fd3f0"/>\n'
+                  '<g id="tower"><polygon points="540,700 660,700 630,300 570,300" fill="#fff"/>\n'
+                  '<rect x="560" y="420" width="80" height="40" fill="#d33"/>\n'
+                  '<text x="600" y="850" font-family="Inter">A LIGHTHO')        # ran out of room here
+
+
+def test_a_cut_off_picture_keeps_its_complete_part() -> None:
+    """2026-12-19: twice the design model ran out of room at 9,000 tokens (80 s each) and the work was thrown away."""
+    svg = design.clean_svg(LIGHTHOUSE_CUT)
+    assert 'id="tower"' in svg and 'fill="#d33"' in svg and "LIGHTHO" not in svg
+    assert design.finish_cut_svg("<svg>tiny") == "" and design.finish_cut_svg("no svg at all") == ""
+
+
+async def test_the_design_model_thinks_only_briefly(tmp_path) -> None:
+    """~5,000 tokens of thinking before an 8 KB picture took 86 s; low effort keeps the room for the picture."""
+    from types import SimpleNamespace as N
+
+    from owen.llm.client import LLMClient
+    sent: list[dict] = []
+
+    async def create(**kw):
+        sent.append(kw)
+        return N(choices=[N(message=N(content="<svg/>"))], usage=None)
+    llm = LLMClient({"providers": {"openrouter": {"base_url": "x"}}, "routes": {"fast": "a/b", "smart": "q/max"}},
+                    tmp_path / "u.jsonl")
+    llm._clients["openrouter"] = N(chat=N(completions=N(create=create)))
+    await llm.chat("design", [{"role": "user", "content": "x"}])
+    await llm.chat("fast", [{"role": "user", "content": "x"}])
+    assert sent[0]["extra_body"]["reasoning"] == {"effort": "low"} and "reasoning" not in sent[1]["extra_body"]
+
+
 def test_photopea_gets_the_design_in_its_address() -> None:
     url = design.photopea_url('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
     files = json.loads(urllib.parse.unquote(url.split("#", 1)[1]))["files"]

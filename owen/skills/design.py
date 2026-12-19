@@ -56,6 +56,9 @@ Technical rules (the file is opened in Photopea, every element becomes a layer)
   Caveat (Poppins with font-weight="800" is Poppins ExtraBold). Make sure every line fits: a heavy font's line is about
   0.7 x font-size per character wide, a normal one about 0.55.
 - Give each <g> and important element an id that names it (headline, badge, cup, button).
+- Keep the file compact, it must fit in one reply: at most about 150 elements and 15,000 characters. Whole-number
+  coordinates, short paths (a few curve commands, not hundreds of points), repeated parts (waves, bricks, stars, grass)
+  as a few shapes or one path each. Clean, bold shapes look better than many tiny ones.
 """
 
 REVISE = """Here is the current design. Change it as asked, keep everything else as it is, and reply with the whole new SVG only.
@@ -70,12 +73,43 @@ _ALLOWED = {"svg", "g", "rect", "circle", "ellipse", "line", "polyline", "polygo
 _last: dict[str, Any] = {"svg": "", "brief": "", "path": None}
 
 
+_TAG = re.compile(r"<(/?)([A-Za-z][\w:-]*)\b[^<>]*?(/?)>")
+
+
+def finish_cut_svg(reply: str) -> str:
+    """A reply that ran out of room mid-way (2026-12-19: twice at 9,000 tokens, 80 s each): keep every complete element
+    and close what is still open. '' if there isn't enough to keep."""
+    start = re.search(r"<svg\b", reply or "", re.I)
+    if not start:
+        return ""
+    text, stack, end = reply[start.start():], [], 0
+    for m in _TAG.finditer(text):
+        closing, name, empty = m.group(1), m.group(2), m.group(3)
+        if closing:
+            if name not in stack:
+                break
+            while stack and stack.pop() != name:
+                pass
+        elif not empty:
+            stack.append(name)
+        end = m.end()
+    if not stack or stack[0].lower() != "svg" or end < 200:
+        return ""
+    kept = text[:end]
+    if stack[-1] in ("text", "tspan"):       # a half-written line of text: drop that element
+        cut = kept.rfind(f"<{stack[-1]}")
+        kept, stack = kept[:cut], stack[:-1]
+    return kept + "".join(f"</{n}>" for n in reversed(stack))
+
+
 def clean_svg(reply: str) -> str:
     """The SVG from a model reply, with nothing in it that could run or reach out. ValueError if there is none."""
     m = re.search(r"<svg\b.*</svg>", reply or "", re.S | re.I)
-    if not m:
+    text = m.group(0) if m else finish_cut_svg(reply)
+    if not text:
         raise ValueError("no SVG in the reply")
-    text = m.group(0)
+    if not m:
+        log.info("design: the reply was cut off; kept its complete part")
     if re.search(r"<!(DOCTYPE|ENTITY)", reply, re.I):
         raise ValueError("SVG with a DOCTYPE or ENTITY")
     try:
@@ -275,8 +309,12 @@ async def _write(llm: Any, messages: list[dict]) -> str:
         except ValueError as e:
             why = str(e)
             log.info("design: %s; asking again", why)
+            long_ = len(text_of(res)) > 20000
+            ask = ("That was too long and got cut off. Make it simpler: fewer, bolder shapes, under 15,000 characters. "
+                   "Reply with the complete SVG only.") if long_ else \
+                f"That was not usable ({why}). Reply with the complete SVG only."
             messages = messages + [{"role": "assistant", "content": text_of(res)[:2000]},
-                                   {"role": "user", "content": f"That was not usable ({why}). Reply with the complete SVG only."}]
+                                   {"role": "user", "content": ask}]
     raise ValueError(why)
 
 

@@ -23,7 +23,8 @@ you would: it opens apps and websites, reads the screen, clicks and types, and a
 
 - Windows 10 or 11 (screen and window control use Windows APIs).
 - A microphone and speakers, or typed mode.
-- An [OpenRouter](https://openrouter.ai) API key (pay as you go).
+- An [OpenRouter](https://openrouter.ai) API key (pay as you go). Other providers and local models also work:
+  see [docs/models.md](docs/models.md).
 - Optional: an [AssemblyAI](https://www.assemblyai.com) key for live captions while you talk. Without it, Owen
   uses local Whisper and a cloud model.
 
@@ -86,7 +87,7 @@ Press **Ctrl+Alt+O** at any time to stop speech or the current task.
 
 Owen runs on your PC. What leaves it:
 
-- Your words (as text) and, for screen tasks, screenshots go to the models you choose through OpenRouter.
+- Your words (as text) and, for screen tasks, screenshots go to the models you choose (through OpenRouter, or the provider you set).
 - With an AssemblyAI key, your voice streams to AssemblyAI while Owen is listening.
 - Web searches go through OpenRouter's web search (DuckDuckGo as a fallback), and pages Owen reads are fetched
   from their sites.
@@ -101,6 +102,8 @@ else, and there is no telemetry.
   live. Put no keys there; write `${ENV_VAR}` and keep the value in `.env`.
 - `config.local.yaml` (optional, git-ignored) is read on top of `config.yaml`. Put your own folders and
   preferences there when you work from source.
+- Models and providers: OpenRouter by default. DeepSeek, Anthropic, OpenAI, Groq, local Ollama or any
+  OpenAI-compatible service can be set per job. See [docs/models.md](docs/models.md).
 - `PROFILE.md` (optional, git-ignored) tells Owen about you: name, city, how you like answers.
 - Wake word: Owen uses an openWakeWord model at `models/hey_owen.onnx`. Until you train one, Ctrl+Alt+O works on
   its own. See [docs/wake-word.md](docs/wake-word.md).

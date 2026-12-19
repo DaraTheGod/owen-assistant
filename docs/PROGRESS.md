@@ -352,6 +352,7 @@ Fixed from these:
   stay ignored; `tests/test_public_repo.py` fails if they are tracked or personal values reach `config.yaml`.
 - Removed a pasted chat wrapper from the top and end of `PLAN.md`. History scan (77 commits): no keys, `.env`,
   profile or data ever committed; author email is the GitHub noreply.
+- `docs/models.md`: how to use other providers (DeepSeek, Anthropic, OpenAI, Groq, Ollama) per job, and what needs OpenRouter.
 - v0.1.0 tagged; the owner makes the GitHub release with `OwenSetup.exe` (built and installed 18:02). The owner skips the
   GitHub description and private reporting settings. The first Actions run passed on windows-latest.
 

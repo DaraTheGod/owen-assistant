@@ -15,6 +15,7 @@ llm:
     ollama:                       # optional local models (free, offline); needs no key
       base_url: http://localhost:11434/v1
   # A model is "provider:model". Without a provider prefix it means OpenRouter.
+  # Other providers (DeepSeek, Anthropic, OpenAI, Groq, ...): see docs/models.md
   embed_model: openai/text-embedding-3-small   # for memory search; delete to use keyword search only
   routes:
     fast: meta/muse-ember-1.1     # everyday chat + tools

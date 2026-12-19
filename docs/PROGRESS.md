@@ -337,7 +337,7 @@ Fixed from these:
   opens the file; a website or web app (Canva, Figma...) gets the files and the steps to upload them. The check looks at
   the picture itself, so it works for every app. "Draw X in Paint" = made at once, opened in Paint (live: 46 s,
   $0.022); the mouse draws only when the owner asks for drawing by hand.
-- Installed build: d24f6c6 (16:44). Needs a rebuild for the any-app work.
+- Installed build: 974e935 (17:05), running.
 - Known: one test (`test_a_background_job_asks_before_it_sends_and_default_is_no`) timed out once while the laptop was
   busy (suite took 172 s instead of 50 s); it passes on its own and in the next full run.
 
@@ -351,7 +351,7 @@ Fixed from these:
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **c8f0dc1** (2026-12-19). Local, not pushed: the commits after it.
+- Pushed up to: **974e935** (2026-12-19). Local, not pushed: the commits after it.
 
 ## Known issues / notes
 - 2026-12-18 18:21: the laptop hard-reset (Kernel-Power 41, bugcheck 0, no power button, on AC, ~7 GB free) during

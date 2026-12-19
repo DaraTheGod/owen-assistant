@@ -139,6 +139,84 @@ async def test_a_window_its_open_app_brought_up_is_its_own():
     assert 11 in req.windows and asked == []
 
 
+# ---------------------------------------------------------------- a budget per request, and knowing when stuck
+def _run(llm, screen, req=None, goal="fix the picture"):
+    from owen.core.request import CURRENT, Request
+    from tests.test_operator import FakeHands
+    tok = CURRENT.set(req or Request())
+    try:
+        o = _operator.Operator({"llm": llm, "tools": {}, "confirm": None}, goal,
+                               hands=FakeHands(), look=screen, settle_fn=lambda: None)
+    finally:
+        CURRENT.reset(tok)
+    return o
+
+
+async def test_a_request_has_a_screen_budget():
+    from owen.core.request import Request
+    from tests.conftest import FakeLLM
+    from tests.test_operator import Screen
+    llm = FakeLLM()
+    req = Request(looks=_operator.REQUEST_LOOKS)          # earlier runs of this request used it all
+    out = await _run(llm, Screen(_clear_button()), req).run()
+    assert out.startswith("I've used all the screen looks") and llm.calls == []
+
+
+async def test_going_in_circles_is_noticed_then_stopped():
+    from tests.conftest import FakeLLM, call
+    from tests.test_operator import Screen
+    a, b = _clear_button(title="Page A"), _clear_button(title="Page B")
+    llm = FakeLLM(*[call("click", {"n": 1, "effect": "none"}) for _ in range(30)])
+    out = await _run(llm, Screen(*[a, b] * 15)).run()
+    assert out.startswith("I'm stuck") and "same screen" in out
+    told = [m for r in llm.calls for m in r[1] if isinstance(m.get("content"), list)
+            and "GOING IN CIRCLES" in m["content"][0]["text"]]
+    assert told and len(llm.calls) < 14
+
+
+async def test_undo_after_undo_is_noticed_then_stopped():
+    from tests.conftest import FakeLLM, call
+    from tests.test_operator import Screen
+    llm = FakeLLM(*[call("press_keys", {"keys": "ctrl+z", "effect": "none"}) for _ in range(30)])
+    out = await _run(llm, Screen(_clear_button())).run()
+    assert out == "I'm stuck: I kept undoing and trying the same part again."
+    last = llm.calls[-1][1][-1]["content"][0]["text"]
+    assert "You have undone 7 times" in last and len(llm.calls) == 2 * _operator.UNDOS
+
+
+async def test_strokes_on_a_canvas_are_not_nothing_changed():
+    """Strokes change pixels only; the control list stays the same. That is progress, not a stuck screen."""
+    from tests.conftest import FakeLLM, call
+    from tests.test_operator import Screen
+    stroke = call("draw", {"points": [[10, 10], [50, 50]], "effect": "none"})
+    llm = FakeLLM(*[stroke] * 7, call("finish", {"success": True, "summary": "Drawn."}))
+    assert await _run(llm, Screen(_clear_button())).run() == "Drawn."
+    assert not any("NOTHING CHANGED" in str(m.get("content")) for r in llm.calls for m in r[1])
+
+
+async def test_the_worker_stops_using_the_screen_after_two_stuck_runs(monkeypatch):
+    from owen.skills import _worker
+    from owen.skills.base import ToolRegistry, tool
+    from tests.conftest import FakeLLM, call
+    monkeypatch.setattr(_worker, "_windows", lambda: [])
+    monkeypatch.setattr(_worker, "_tabs", lambda: {})
+    runs: list = []
+    reg = ToolRegistry()
+
+    @tool("computer_task", "screen", {"goal": {"type": "string"}})
+    async def ct(goal: str) -> str:
+        runs.append(goal)
+        return "I'm stuck: the canvas isn't changing anything."
+    reg.add(ct)
+    llm = FakeLLM(*[call("computer_task", {"goal": f"draw it, try {i}"}) for i in range(3)],
+                  call("finish", {"answer": "I couldn't draw it on that site.", "complete": False}))
+    w = _worker.Worker({"llm": llm, "tools": reg, "cfg": {}}, "draw a lighthouse", know=lambda g: "")
+    assert await w.run() == "I couldn't draw it on that site."
+    assert len(runs) == 2
+    tool_out = [m["content"] for m in w.messages if m["role"] == "tool"]
+    assert "got stuck twice" in tool_out[2]
+
+
 def test_every_console_counts_as_the_terminal():
     from owen.skills import _apps
     wins = [_apps.Win(1, "Windows PowerShell", "powershell.exe"), _apps.Win(2, "Untitled - Notepad", "notepad.exe"),

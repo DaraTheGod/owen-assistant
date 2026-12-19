@@ -33,6 +33,11 @@ log = logging.getLogger(__name__)
 
 MAX_ROUNDS = 40                                   # a drawing takes 30 or more
 MAX_SECONDS = 300
+# Screen looks for one whole request, over every run and retry (2026-12-19: one drawing request took 391 looks and
+# 3.3 M tokens). A normal task needs 5 to 25.
+REQUEST_LOOKS = 60
+CIRCLES = 4                                       # the same screen back this often: going in circles
+UNDOS = 4                                         # undo this often: this way isn't working
 MAX_CONTROLS = 130
 READ_PART = 15000         # characters of a page the model gets at a time
 SHOT_WIDTH = 1280
@@ -646,8 +651,11 @@ class Operator:
         self.started = False                      # a click of ours made it play, and nobody has been warned yet
         self.playing: Callable[[], str] = _player.now_playing
         from owen.core.request import CURRENT, Request
-        req = CURRENT.get() or Request()          # shared by every run (and the worker) of the same request
-        self.windows, self.made = req.windows, req.made
+        self.req = CURRENT.get() or Request()     # shared by every run (and the worker) of the same request
+        self.windows, self.made = self.req.windows, self.req.made
+        self.blind = False                        # the last action changed pixels the control list can't show
+        self.undos = 0
+        self.seen: dict[tuple, int] = {}          # how often each screen came back
         self.claim: tuple[int, str] | None = None  # the page in front when we opened something; a new one is ours
 
     # ------------------------------------------------------------ the loop
@@ -658,6 +666,11 @@ class Operator:
         for round_no in range(1, MAX_ROUNDS + 1):
             if time.monotonic() - start > MAX_SECONDS:
                 break
+            if self.req.looks >= REQUEST_LOOKS:
+                last = f" Last thing I did: {self.did[-1]}." if self.did else ""
+                return (f"I've used all the screen looks I allow for one request ({REQUEST_LOOKS}), so I stopped "
+                        f"before finishing.{last}")
+            self.req.looks += 1
             self.view = await asyncio.to_thread(self.look)
             if self.claim is not None and self.view.hwnd and self._key() != self.claim:
                 if self.view.hwnd != self.claim[0]:   # open_app / open_website brought up a new window...
@@ -670,13 +683,27 @@ class Operator:
                 await self._ad_over(9)
                 self.view = await asyncio.to_thread(self.look)
             state = self._fingerprint()
-            stale = stale + 1 if state == before and not self.reading else 0     # reading changes nothing
-            self.reading = False
+            quiet = self.reading or self.blind            # reading changes nothing; strokes change only pixels
+            stale = stale + 1 if state == before and not quiet else 0
+            if not quiet:
+                self.seen[state] = self.seen.get(state, 0) + 1
+            back = self.seen.get(state, 0)
+            self.reading = self.blind = False
             before = state
             if stale >= 5:
                 return f"I'm stuck: {self.did[-1] if self.did else 'the screen'} isn't changing anything."
+            if back > CIRCLES + 1 and not stale:
+                return "I'm stuck: I keep coming back to the same screen without getting further."
+            if self.undos >= 2 * UNDOS:
+                return "I'm stuck: I kept undoing and trying the same part again."
             note = "" if not stale else \
                 f"\nNOTHING CHANGED on the screen after the last {stale} round(s). Do something different."
+            if back > CIRCLES - 1 and not stale:
+                note += (f"\nGOING IN CIRCLES: this same screen has come back {back} times. Take a clearly different "
+                         "way, or finish with success=false and say what blocks you.")
+            if self.undos >= UNDOS:
+                note += (f"\nYou have undone {self.undos} times. Undoing again and again means this way doesn't work: "
+                         "take a clearly different way, or finish with success=false and say what blocks you.")
             _drop_old_pictures(messages)
             messages.append(self._observation(round_no, note))
             res = await self.ctx["llm"].chat("control", messages, tools=ACTIONS, essential=False)
@@ -854,6 +881,8 @@ class Operator:
         if err:
             return f"Error: {err}."
         done = self._done(f"clicked '{label}'")
+        if re.search(r"\bundo\b", label, re.I):
+            self.undos += 1
         if plays and not self.view.sound and (_PLAY.search(label) or a.get("double")):
             for _ in range(8):                    # a song takes a moment to start: don't mistake that for a miss
                 await asyncio.sleep(0.4)
@@ -938,6 +967,9 @@ class Operator:
         err = await asyncio.to_thread(self.hands.press, self.view, keys)
         if sends and not err:
             self.draft = ""
+        if not err and sorted(keys) == ["ctrl", "z"]:
+            self.undos += 1
+            self.blind = True                     # an undone stroke shows only in the pixels
         return f"Error: {err}." if err else self._done(what)
 
     async def _read_page(self, a: dict) -> str:
@@ -986,6 +1018,7 @@ class Operator:
             if spot is None:
                 return f"Error: covered by {cover!r}, a window of another program."
         err = await asyncio.to_thread(self.hands.drag, self.view, start, end, str(a.get("hold") or ""))
+        self.blind = not err
         return f"Error: {err}." if err else self._done("dragged" + what[4:])
 
     async def _draw(self, a: dict) -> str:
@@ -1009,6 +1042,7 @@ class Operator:
             if spot is None:
                 return f"Error: covered by {cover!r}, a window of another program."
         err = await asyncio.to_thread(self.hands.stroke, self.view, pts, str(a.get("hold") or ""))
+        self.blind = not err
         return f"Error: {err}." if err else self._done(f"drew a stroke through {len(pts)} points")
 
     async def _window(self, a: dict) -> str:

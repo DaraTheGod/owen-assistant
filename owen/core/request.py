@@ -18,6 +18,7 @@ class Request:
     said: bool = False                # told the user already that it is on it
     started: float = field(default_factory=time.monotonic)
     work: Any = None                  # the asyncio task
+    looks: int = 0                    # screenshots the screen operator sent to a model for this request (its budget)
     # What Owen opened for this request. Clearing or deleting its own work there needs no "yes".
     windows: set[int] = field(default_factory=set)            # whole windows
     made: set[tuple[int, str]] = field(default_factory=set)   # (window, page title): a tab in a window that was open

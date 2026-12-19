@@ -18,6 +18,7 @@ from owen.skills.base import ToolRegistry
 log = logging.getLogger(__name__)
 MAX_ROUNDS = 45
 MAX_SECONDS = 1200
+STUCK = ("I'm stuck", "I couldn't finish", "That took too long", "I've used all the screen looks")
 KEEP = 70_000                                     # characters of working memory before old results are shortened
 # Not for use inside a task: it would start itself again, or belongs to the conversation.
 EXCLUDED = {"do_task", "escalate", "create_routine", "learn_skill", "rename_routine", "delete_routine"}
@@ -225,6 +226,7 @@ class Worker:
         self.calls: dict[str, int] = {}
         self.checks = 0
         self.screen = False                       # the screen was used: the check gets a picture of it
+        self.screen_fails = 0                     # screen runs that got stuck: after two, take another way
         self.question = ""
         self.mine: set[int] = set()               # windows that came up while this task was opening something
         self.opening: tuple[float, set[int]] | None = None     # when, and what was open just before
@@ -332,7 +334,12 @@ class Worker:
         self.calls[key] = self.calls.get(key, 0) + 1
         if self.calls[key] > 3:
             return "Error: you have made exactly this call three times already. Do it another way, or leave the step."
-        self.screen = self.screen or name in ("computer_task", "search_in_app", "click_on_screen")
+        on_screen = name in ("computer_task", "search_in_app", "click_on_screen")
+        if on_screen and self.screen_fails >= 2:      # 2026-12-19: seven screen runs at one drawing, none clean
+            return ("Error: work on the screen already got stuck twice in this task, so not again. Reach the result "
+                    "another way (another tool, the site's own search, make_design, look_up how), or finish with "
+                    "complete=false and say what blocked it.")
+        self.screen = self.screen or on_screen
         opens = name.startswith(("open_", "computer_", "browser_open", "play_", "search_in"))
         await asyncio.to_thread(self._notice)
         tabs_before: dict[tuple, str] = {}
@@ -345,6 +352,9 @@ class Worker:
             web = name.startswith(("open_website", "browser_open", "play_", "search_web"))
             await asyncio.to_thread(self._new_tabs, tabs_before, 2.0 if web else 0.0)
         log.info("task: %s (%.1fs) -> %s", name, time.monotonic() - t, " ".join(got.split())[:160])
+        if on_screen and got.startswith(STUCK):
+            self.screen_fails += 1
+            got += "\n(That way didn't work. Don't try it the same way again: think of a different way.)"
         shown = {k: (v if len(str(v)) < 4000 else f"{str(v)[:4000]}... ({len(str(v))} characters)") for k, v in args.items()}
         self.evidence.append(f"{name}({json.dumps(shown, ensure_ascii=False)}) -> {got[:5000 if name in ('research', 'look_up', 'read_file') else 900]}")
         if opens:

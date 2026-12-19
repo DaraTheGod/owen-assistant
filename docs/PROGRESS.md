@@ -300,8 +300,14 @@ Fixed from these:
   make_design (unless the user names Paint). Closing: every console counts as "the terminal"; with no console window,
   close_app never stops console processes (VS Code's terminal, Owen's own commands); the operator refuses to open an
   app the goal asks to close (`_operator.closing`).
-- Still to do from the plan: no yes for undoing Owen's own work; a budget per request and stopping when stuck; fewer
-  tokens per screen look; lessons Owen remembers per app/site; no double replies or stale questions; spending shown.
+- Done (item 2, 1f520fc): clearing or deleting in a window or tab Owen opened for this request needs no "yes"
+  (`Request.windows` / `Request.made`, filled by the operator's opens and the worker). The user's tabs, windows they had
+  open, Explorer files, and sends/buys/posts still ask.
+- Done (item 3): 60 screen looks per request over every run (`_operator.REQUEST_LOOKS`); the operator warns, then
+  stops "stuck", when the same screen keeps coming back or after undo upon undo; strokes on a canvas no longer count as
+  "nothing changed"; the task worker stops using the screen after two stuck runs and takes another way.
+- Still to do from the plan: fewer tokens per screen look; lessons Owen remembers per app/site; no double replies or
+  stale questions; spending shown; then a live lighthouse test and a build.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

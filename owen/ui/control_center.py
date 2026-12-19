@@ -7,7 +7,6 @@ Later phases add their own sections via `add_section`.
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
 import json
 import logging
 import threading
@@ -311,16 +310,16 @@ class ControlCenter(QWidget):
         lay.addStretch()
 
         def refresh() -> None:
-            rows = [r for r in _usage_rows(5000) if r.get("month") == dt.date.today().strftime("%Y-%m")]
-            spend = self.owen.llm.month_spend()
+            from owen.llm.usage import spending
+            day, month = spending(_usage_rows(100_000))
             budget = float(self.owen.cfg["llm"].get("monthly_budget_usd", 0) or 0)
-            fast = sum(1 for r in rows if r.get("route") == "fast")
             hotkey = self.owen.vcfg.get("ptt_hotkey", "")
             wake = "loaded" if getattr(self.owen, "wake", None) else "not loaded (push-to-talk only)"
             self.dash.setText(
-                f"<p style='font-size:12pt;color:#e6e8ee'>Spent this month: <b>${spend:.3f}</b>"
+                f"<p style='font-size:12pt;color:#e6e8ee'>Spent this month: <b>${month.cost:.3f}</b>"
                 f" of ${budget:.2f}</p>"
-                f"<p>AI calls this month: {len(rows)} (fast {fast}, other {len(rows) - fast})</p>"
+                f"<p>Today: {day.line()}</p>"
+                f"<p>This month: {month.line()}</p>"
                 f"<p>Push-to-talk: <b>{hotkey}</b> &nbsp;·&nbsp; Wake word: {wake}</p>"
                 f"<p>Skills loaded: {len(self.owen.tools.tools)}</p>")
         self._refreshers.append(refresh)

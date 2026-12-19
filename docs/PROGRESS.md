@@ -321,7 +321,12 @@ Fixed from these:
   again while it is still running in the background gets a fixed "I'm already on that one" (no brain call, not started
   twice; short commands like "next song" still repeat). A background question that comes after the owner moved on is not
   asked (it stays in the notification).
-- Still to do from the plan: spending shown; then a live lighthouse test and a build.
+- Done (item 7): Dashboard shows today and this month: cost, tokens, calls, and tokens by kind of work (screen, talk,
+  tasks, hearing...), from `llm/usage.py`. Every request (voice and typed) counts its own calls and logs one line when it
+  ends: "request cost: N AI calls, T tokens, $C, S s, L screen looks - <request>".
+- Still to do from the plan: a live lighthouse test, then a gentle build and install.
+- Known: one test (`test_a_background_job_asks_before_it_sends_and_default_is_no`) timed out once while the laptop was
+  busy (suite took 172 s instead of 50 s); it passes on its own and in the next full run.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

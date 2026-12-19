@@ -160,6 +160,11 @@ class LLMClient:
         self.usage_path.parent.mkdir(exist_ok=True)
         with open(self.usage_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec) + "\n")
+        from owen.core.request import CURRENT
+        if (req := CURRENT.get()) is not None:   # what this one request costs, over everything it started
+            req.calls += 1
+            req.tokens += rec["prompt_tokens"] + rec["completion_tokens"]
+            req.cost += cost
 
     # ---------- the call ----------
     async def chat(self, route: str, messages: list[dict], tools: list[dict] | None = None,

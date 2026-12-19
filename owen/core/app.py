@@ -13,7 +13,7 @@ from typing import Any, Callable
 from owen.core import phrases
 from owen.core.config import DATA, ROOT
 from owen.core.events import EventBus
-from owen.core.request import CURRENT, Request, in_background
+from owen.core.request import CURRENT, Request, in_background, log_spend
 from owen.core.safety import is_yes
 from owen.core.state import State, StateBus
 from owen.core.tasks import TaskManager, TaskScheduler
@@ -434,7 +434,13 @@ class Owen:
             if text.lower() in {"quit", "exit", "bye"}:
                 break
             if text:
-                print(f"owen> {await self.handle(text)}")
+                req = Request(text)
+                token = CURRENT.set(req)          # one request: its own screen budget and cost line
+                try:
+                    print(f"owen> {await self.handle(text)}")
+                finally:
+                    CURRENT.reset(token)
+                    log_spend(req)
 
     # ---------- voice mode ----------
     async def say(self, text: str, state: State = State.SPEAKING, private: bool = False) -> None:
@@ -1220,7 +1226,10 @@ class Owen:
 
             async def work(req: Request = req) -> str:
                 CURRENT.set(req)                 # this request's own list of tools, also in everything it starts
-                return await self.handle(req.text)
+                try:
+                    return await self.handle(req.text)
+                finally:
+                    log_spend(req)
             self._work = req.work = asyncio.create_task(work())
             done = threading.Event()
             ear = asyncio.create_task(asyncio.to_thread(self._hear_stop, done)) if v.get("barge_in", True) else None

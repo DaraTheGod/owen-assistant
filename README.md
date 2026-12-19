@@ -8,6 +8,8 @@
 Owen is a personal voice assistant that runs on your own laptop. You talk to it, and it uses the computer the way
 you would: it opens apps and websites, reads the screen, clicks and types, and asks you before anything risky.
 
+![How Owen works: you speak, Owen hears you, a shortcut or the AI agent decides, a tool does it after a safety check, and Owen answers](docs/images/how-it-works.svg)
+
 - **Talk to it:** say "Owen" (for example "Owen, what's the weather?") or press **Ctrl+Alt+O**, then speak. You can also type (`main.py --text`).
 - **Uses your PC:** apps, windows, files, music, volume, timers, reminders, weather, web search with sources.
 - **Does whole tasks:** plans, acts, checks its own work, and can run several tasks at the same time.
@@ -16,8 +18,21 @@ you would: it opens apps and websites, reads the screen, clicks and types, and a
   smarter one only when needed. The Control Center shows what you spent today and this month.
 - **Safe by default:** anything that sends, deletes, pays or runs commands waits for your spoken "yes".
 
-> Owen is a personal project shared as open source. It is young (version 0.1.0, the first release): expect rough edges, and
+> Owen is a personal project shared as open source. It is young (version 0.1.1): expect rough edges, and
 > read [Safety](#safety) before you let it work on your accounts.
+
+## Screenshots
+
+The Control Center: spending, your own AI providers, and what Owen knows about you (sample data).
+
+<p>
+<img src="docs/images/control-center-dashboard.png" alt="Dashboard: spending this month and today, by kind of work" width="32%">
+<img src="docs/images/control-center-ai.png" alt="AI models page: a model per job, keys, and your own providers" width="32%">
+<img src="docs/images/control-center-about.png" alt="About you page: a short profile in your own words" width="32%">
+</p>
+
+While Owen listens, a soft glow runs around the screen edge: blue when listening, purple when thinking, teal when
+speaking, and amber when it waits for your "yes".
 
 ## Requirements
 
@@ -71,7 +86,7 @@ Every tool has one of three levels:
 | Level | Examples | What Owen does |
 |---|---|---|
 | 🟢 auto | open apps and sites, music, volume, weather, timers, find files | Does it. |
-| 🟡 notify | type into apps, close apps, open files, clicks | Does it and logs it. |
+| 🟡 notify | type into apps, close apps, open files, clicks | Says what it is doing, does it, and logs it. |
 | 🔴 confirm | send messages or email, delete, run shell commands, shutdown, anything with money or passwords | Reads out the exact action, turns the glow amber and waits for a spoken "yes". It asks twice at most. Silence means no. |
 
 Owen also follows these rules:
@@ -95,6 +110,8 @@ Owen runs on your PC. What leaves it:
 - Your voice: with an AssemblyAI key it streams to AssemblyAI while Owen is listening. When that fails, the recording
   goes to the "ears" model through OpenRouter (turn this off with **Cloud ears** on the Voice page; then only this PC
   hears you). The wake name and your spoken "yes" are always heard on this PC.
+- Owen's replies are turned into speech by Microsoft's online Edge voice (an offline voice is used without
+  internet).
 - Web searches go through OpenRouter's web search (DuckDuckGo as a fallback), and pages Owen reads are fetched
   from their sites.
 - Messages (Telegram, Messenger) are sent only after your spoken "yes".

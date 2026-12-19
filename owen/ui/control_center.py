@@ -365,7 +365,7 @@ class ControlCenter(QWidget):
             day, month = spending(_usage_rows(100_000))
             budget = float(self.owen.cfg["llm"].get("monthly_budget_usd", 0) or 0)
             hotkey = self.owen.vcfg.get("ptt_hotkey", "")
-            wake = "loaded" if getattr(self.owen, "wake", None) else "not loaded (push-to-talk only)"
+            wake = "model loaded" if getattr(self.owen, "wake", None) else "say “Owen, …” (no wake model)"
             self.dash.setText(
                 f"<p style='font-size:12pt;color:#e6e8ee'>Spent this month: <b>${month.cost:.3f}</b>"
                 f" of ${budget:.2f}</p>"

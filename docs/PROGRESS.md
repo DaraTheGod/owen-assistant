@@ -357,6 +357,8 @@ Fixed from these:
   "Use this model" per job, no restart; model names with an unknown provider are refused on Save. "About you" page
   writes the profile file (owen.profile.path, else data/PROFILE.md), refuses real secret values. Tests:
   `test_providers.py`, `test_control_center.py` (off-screen window, fake Owen, temp files).
+- README pictures in `docs/images/` (Control Center rendered off-screen with sample data only, `how-it-works.svg`);
+  the explainer page "How Owen works" (claude.ai artifact) covers architecture, flow and workflow.
 - `docs/models.md`: how to use other providers (DeepSeek, Anthropic, OpenAI, Groq, Ollama) per job, and what needs OpenRouter.
 - v0.1.0 tagged; the owner makes the GitHub release with `OwenSetup.exe` (built and installed 18:02). The owner skips the
   GitHub description and private reporting settings. The first Actions run passed on windows-latest.

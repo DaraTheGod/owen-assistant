@@ -65,3 +65,16 @@ def test_saving_to_the_local_file_makes_sections_and_keeps_the_rest(tmp_path):
     assert data == {"coding": {"project_dirs": ["D:/Mine"]}, "llm": {"routes": {"control": "some/model"}},
                     "voice": {"speak": False}}
     assert local.read_text(encoding="utf-8").startswith("# Your own settings")
+
+
+def test_the_readme_and_security_policy_name_the_current_version():
+    from owen import __version__
+    assert f"(version {__version__})" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"(now {__version__})" in (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+
+
+def test_readme_pictures_exist():
+    import re
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    pictures = re.findall(r"(docs/images/[\w.-]+)", readme)
+    assert pictures and all((ROOT / p).is_file() for p in pictures)

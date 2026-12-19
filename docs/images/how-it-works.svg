@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 300" role="img" aria-label="How Owen works: you speak, Owen hears you, a free shortcut or the AI agent decides, a tool does the work after a safety check, and Owen answers out loud.">
+  <title>How Owen works</title>
+  <rect width="1000" height="300" rx="18" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5b6270"/></marker>
+  </defs>
+  <g font-family="Segoe UI, Figtree, Helvetica, Arial, sans-serif" text-anchor="middle">
+    <g stroke="#5b6270" stroke-width="2.5" fill="none" marker-end="url(#a)">
+      <path d="M182 125 H218"/><path d="M382 125 H418"/><path d="M582 105 H618"/><path d="M582 175 C600 175 600 150 618 145"/><path d="M782 125 H818"/>
+    </g>
+    <g font-size="20" font-weight="700" fill="#111418">
+      <rect x="20" y="70" width="160" height="110" rx="14" fill="#e8f0ff" stroke="#0a5cff" stroke-width="3"/>
+      <text x="100" y="118">You speak</text>
+      <text x="100" y="146" font-size="14" font-weight="400" fill="#3a4150">“Owen, …” or</text>
+      <text x="100" y="164" font-size="14" font-weight="400" fill="#3a4150">Ctrl+Alt+O</text>
+
+      <rect x="220" y="70" width="160" height="110" rx="14" fill="#e8f0ff" stroke="#0a5cff" stroke-width="3"/>
+      <text x="300" y="118">Hearing</text>
+      <text x="300" y="146" font-size="14" font-weight="400" fill="#3a4150">live words (AssemblyAI)</text>
+      <text x="300" y="164" font-size="14" font-weight="400" fill="#3a4150">+ Whisper on this PC</text>
+
+      <rect x="420" y="60" width="160" height="70" rx="14" fill="#fdeceb" stroke="#e6261f" stroke-width="3"/>
+      <text x="500" y="92">Shortcut</text>
+      <text x="500" y="116" font-size="14" font-weight="400" fill="#3a4150">no AI needed</text>
+      <rect x="420" y="140" width="160" height="70" rx="14" fill="#fdeceb" stroke="#e6261f" stroke-width="3"/>
+      <text x="500" y="172">AI agent</text>
+      <text x="500" y="196" font-size="14" font-weight="400" fill="#3a4150">model picks the tools</text>
+
+      <rect x="620" y="70" width="160" height="110" rx="14" fill="#fff6df" stroke="#ffb400" stroke-width="3"/>
+      <text x="700" y="114">Tools</text>
+      <text x="700" y="142" font-size="14" font-weight="400" fill="#3a4150">~110: apps, screen,</text>
+      <text x="700" y="160" font-size="14" font-weight="400" fill="#3a4150">web, files, messages</text>
+
+      <rect x="820" y="70" width="160" height="110" rx="14" fill="#e8f0ff" stroke="#0a5cff" stroke-width="3"/>
+      <text x="900" y="118">Answer</text>
+      <text x="900" y="146" font-size="14" font-weight="400" fill="#3a4150">spoken, or a chime</text>
+      <text x="900" y="164" font-size="14" font-weight="400" fill="#3a4150">for quick actions</text>
+    </g>
+    <g font-size="14" fill="#3a4150">
+      <rect x="620" y="210" width="160" height="62" rx="12" fill="#fff6df" stroke="#d99a00" stroke-width="2" stroke-dasharray="6 4"/>
+      <text x="700" y="236" font-weight="700" fill="#111418">Safety check</text>
+      <text x="700" y="256">risky? asks for “yes”</text>
+      <path d="M700 182 V208" stroke="#d99a00" stroke-width="2.5"/>
+      <rect x="420" y="228" width="160" height="44" rx="12" fill="#e6f6ee" stroke="#00a05a" stroke-width="2"/>
+      <text x="500" y="255" font-weight="700" fill="#111418">Memory and lessons</text>
+      <path d="M500 226 V212" stroke="#00a05a" stroke-width="2.5"/>
+    </g>
+  </g>
+</svg>

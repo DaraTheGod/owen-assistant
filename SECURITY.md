@@ -22,4 +22,4 @@ Examples of problems we want to hear about:
 
 ## Supported versions
 
-Only the latest release (now 0.1.0) gets security fixes.
+Only the latest release (now 0.1.1) gets security fixes.

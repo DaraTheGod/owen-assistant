@@ -353,8 +353,7 @@ Fixed from these:
 - Removed a pasted chat wrapper from the top and end of `PLAN.md`. History scan (77 commits): no keys, `.env`,
   profile or data ever committed; author email is the GitHub noreply.
 - To do on GitHub (owner): turn on private vulnerability reporting (Settings > Code security), add a description
-  and topics, then a v0.1.0 release with `OwenSetup.exe`. The first Actions run may need fixes (CI has no sound
-  card or screen).
+  and topics, then a v0.1.0 release with `OwenSetup.exe`. The first Actions run passed on windows-latest.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
@@ -366,7 +365,7 @@ Fixed from these:
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **974e935** (2026-12-19). Local, not pushed: the commits after it.
+- Pushed up to: **1f2739a** (2026-12-19, open source v0.1.0; first GitHub Actions run passed). Local, not pushed: the commits after it.
 
 ## Known issues / notes
 - 2026-12-18 18:21: the laptop hard-reset (Kernel-Power 41, bugcheck 0, no power button, on AC, ~7 GB free) during

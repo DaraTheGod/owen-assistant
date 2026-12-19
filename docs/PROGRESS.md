@@ -306,8 +306,12 @@ Fixed from these:
 - Done (item 3): 60 screen looks per request over every run (`_operator.REQUEST_LOOKS`); the operator warns, then
   stops "stuck", when the same screen keeps coming back or after undo upon undo; strokes on a canvas no longer count as
   "nothing changed"; the task worker stops using the screen after two stuck runs and takes another way.
-- Still to do from the plan: fewer tokens per screen look; lessons Owen remembers per app/site; no double replies or
-  stale questions; spending shown; then a live lighthouse test and a build.
+- Done (item 4): each screen look was ~7.4k tokens (median of 612 looks), growing to 20k in long runs. The action
+  list is 2.3k -> 1.7k tokens (each description once; effect explained in the rules), the rules 1.3k -> 0.9k (drawing
+  and music/video rules only when the goal needs them), at most 100 controls (was 130), and past 10 rounds the older
+  ones fold into one note (what was done + page text read), so a long run stops growing.
+- Still to do from the plan: lessons Owen remembers per app/site; no double replies or stale questions; spending
+  shown; then a live lighthouse test and a build.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

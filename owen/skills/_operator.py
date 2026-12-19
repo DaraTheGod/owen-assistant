@@ -611,6 +611,17 @@ def closing(goal: str, app: str) -> bool:
     return bool(a & g) or bool(a & _CONSOLE_WORDS and g & _CONSOLE_WORDS)
 
 
+# Undoing or clearing: free in a window that holds only Owen's own work of this request (2026-12-19: it asked
+# the user "yes" to clear its own half-drawn lighthouse). Sending, buying, posting never are.
+_UNDO = re.compile(r"\b(delete|remove|erase|clear|discard|reset|undo|trash|new (?:canvas|drawing|image|file))\b", re.I)
+
+
+def _page(title: str) -> str:
+    """A window title without what changes while one works in it: '*', '●', '(3)', 'edited'."""
+    t = re.sub(r"\(\d+\)|[*●•]|\b(edited|unsaved|modified)\b", " ", title.lower())
+    return " ".join(t.split())
+
+
 _SOUND_GOAL = re.compile(r"\b(play|playing|song|music|listen|video|album|playlist|podcast)\b", re.I)
 _PLAY = re.compile(r"^\W*(play|pause|resume)\b", re.I)
 
@@ -634,6 +645,10 @@ class Operator:
         self.sound_on = _SOUND_GOAL.search(goal) is not None
         self.started = False                      # a click of ours made it play, and nobody has been warned yet
         self.playing: Callable[[], str] = _player.now_playing
+        from owen.core.request import CURRENT, Request
+        req = CURRENT.get() or Request()          # shared by every run (and the worker) of the same request
+        self.windows, self.made = req.windows, req.made
+        self.claim: tuple[int, str] | None = None  # the page in front when we opened something; a new one is ours
 
     # ------------------------------------------------------------ the loop
     async def run(self) -> str:
@@ -644,6 +659,12 @@ class Operator:
             if time.monotonic() - start > MAX_SECONDS:
                 break
             self.view = await asyncio.to_thread(self.look)
+            if self.claim is not None and self.view.hwnd and self._key() != self.claim:
+                if self.view.hwnd != self.claim[0]:   # open_app / open_website brought up a new window...
+                    self.windows.add(self.view.hwnd)
+                else:                                 # ...or a new page in the window that was in front
+                    self.made.add(self._key())
+            self.claim = None
             if self.view.ad and not self.ad_seen:     # ad first, before touching anything
                 self.ad_seen = True
                 await self._ad_over(9)
@@ -779,6 +800,9 @@ class Operator:
         effect = str(a.get("effect") or "none")
         if effect == "none" and not commits:
             return True
+        if self._own_undo(effect, what, text):
+            log_action(Safety.NOTIFY, "computer_task", f"{what} (Owen's own work)", "done without asking")
+            return True
         confirm = self.ctx.get("confirm")
         summary = str(a.get("approval_text") or "").strip() or what
         if text and text not in summary:          # the user approves the real text, not a paraphrase
@@ -786,6 +810,18 @@ class Operator:
         ok = bool(confirm) and await confirm(summary)
         log_action(Safety.CONFIRM, "computer_task", what, "approved" if ok else "declined")
         return ok
+
+    def _own_undo(self, effect: str, what: str, text: str) -> bool:
+        """Clearing or deleting inside a window that holds Owen's own work of this request: no need to ask.
+        Files (Explorer) and anything that sends, buys, posts, installs or touches an account still ask."""
+        if text or effect not in ("none", "deletes") or self.view.process.lower() == "explorer.exe":
+            return False
+        own = self.view.hwnd in self.windows or self._key() in self.made
+        return bool(self.view.hwnd) and own and bool(_UNDO.search(what) or effect == "deletes")
+
+    def _key(self) -> tuple[int, str]:
+        """This window AND this page: a browser window also holds the user's other tabs."""
+        return self.view.hwnd, _page(self.view.title)
 
     def _done(self, what: str) -> str:
         self.did.append(what)
@@ -1009,6 +1045,8 @@ class Operator:
             if len(host) > 2 and host in self.view.title.lower().replace(" ", ""):
                 return f"Error: {host} is already the window in front. Work in it."
         out = str(await t.run(arg))
+        if "already open" not in out:             # a new window or page: what Owen does in it is its own work
+            self.claim = self._key()
         await asyncio.sleep(1.2)                  # give the window time to come to the front
         self._done(f"opened {next(iter(arg.values()))}")
         return f"ok: {out[:200]}"

@@ -51,6 +51,94 @@ def test_no_terminal_window_means_nothing_to_close(monkeypatch):
         assert "nothing to close" in system.close_app(name)
 
 
+# ---------------------------------------------------------------- Owen's own work needs no "yes"
+def _op(view, asked, req):
+    from owen.core.request import CURRENT
+    from tests.conftest import FakeLLM
+    from tests.test_operator import FakeHands, Screen
+
+    async def confirm(summary: str) -> bool:
+        asked.append(summary)
+        return True
+    tok = CURRENT.set(req)
+    try:
+        o = _operator.Operator({"llm": FakeLLM(), "tools": {}, "confirm": confirm}, "draw a lighthouse",
+                               hands=FakeHands(), look=Screen(view), settle_fn=lambda: None)
+    finally:
+        CURRENT.reset(tok)
+    o.view = view
+    return o
+
+
+def _clear_button(title="Sketchpad - Draw, Create, Share!", process="chrome.exe", hwnd=7):
+    from tests.test_operator import BUTTON
+    return _operator.View(hwnd, title, process, (0, 0, 1000, 800), 1.0,
+                          [_operator.Control(BUTTON, "Clear canvas", (10, 10, 60, 30))], "aW1n", (1000, 800))
+
+
+async def test_clearing_its_own_drawing_needs_no_yes():
+    """The lighthouse log: it asked 'yes' to clear the strokes it had just drawn itself."""
+    from owen.core.request import Request
+    req, asked = Request(), []
+    v = _clear_button()
+    req.made.add((7, _operator._page("● Sketchpad - Draw, Create, Share!")))   # Owen opened this page
+    o = _op(v, asked, req)
+    assert await o._click({"n": 1, "effect": "deletes"}) == "ok"
+    assert asked == []
+
+
+async def test_the_users_own_things_still_ask():
+    from owen.core.request import Request
+    req, asked = Request(), []
+    req.made.add((7, "sketchpad - draw, create, share!"))
+    for v in (_clear_button(title="My holiday photos - Google Photos"),        # another tab of the same window
+              _clear_button(hwnd=9),                                          # a window the user had open
+              _clear_button(title="Downloads", process="explorer.exe")):     # files: always ask
+        asked.clear()
+        if v.process == "explorer.exe":
+            req.windows.add(9)
+            v = _clear_button(title="Downloads", process="explorer.exe", hwnd=9)
+        o = _op(v, asked, req)
+        assert await o._click({"n": 1, "effect": "deletes"}) == "ok"
+        assert len(asked) == 1
+
+
+async def test_sending_from_its_own_window_still_asks():
+    from owen.core.request import Request
+    req, asked = Request(windows={7}), []
+    o = _op(_clear_button(), asked, req)
+    assert await o._click({"n": 1, "effect": "sends", "approval_text": "Send the picture to Mom"}) == "ok"
+    assert asked == ["Send the picture to Mom"]
+
+
+async def test_a_window_its_open_app_brought_up_is_its_own():
+    from owen.core.request import Request
+    from tests.conftest import FakeLLM, call
+    from tests.test_operator import FakeHands, Screen
+    from owen.skills.base import ToolRegistry, tool
+
+    reg = ToolRegistry()
+    reg.add(tool("open_app", "open", {"name": {"type": "string"}})(lambda name: f"Opened {name}."))
+    req, asked = Request(), []
+    desk = _operator.View(3, "Desktop", "explorer.exe", (0, 0, 1000, 800), 1.0, [], "aW1n", (1000, 800))
+    paint = _clear_button(title="Untitled - Paint", process="mspaint.exe", hwnd=11)
+    llm = FakeLLM(call("open_app", {"name": "Paint"}), call("click", {"n": 1, "effect": "deletes"}),
+                  call("finish", {"success": True, "summary": "Cleared."}))
+
+    async def confirm(summary: str) -> bool:
+        asked.append(summary)
+        return True
+    from owen.core.request import CURRENT
+    tok = CURRENT.set(req)
+    try:
+        o = _operator.Operator({"llm": llm, "tools": reg, "confirm": confirm}, "open Paint and clear it",
+                               hands=FakeHands(), look=Screen(desk, paint), settle_fn=lambda: None)
+        assert await o.run() == "Cleared."
+    finally:
+        CURRENT.reset(tok)
+    assert 11 in req.windows and asked == []
+
+
 def test_every_console_counts_as_the_terminal():
     from owen.skills import _apps
     wins = [_apps.Win(1, "Windows PowerShell", "powershell.exe"), _apps.Win(2, "Untitled - Notepad", "notepad.exe"),

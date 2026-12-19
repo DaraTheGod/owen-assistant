@@ -18,6 +18,9 @@ class Request:
     said: bool = False                # told the user already that it is on it
     started: float = field(default_factory=time.monotonic)
     work: Any = None                  # the asyncio task
+    # What Owen opened for this request. Clearing or deleting its own work there needs no "yes".
+    windows: set[int] = field(default_factory=set)            # whole windows
+    made: set[tuple[int, str]] = field(default_factory=set)   # (window, page title): a tab in a window that was open
 
 
 CURRENT: ContextVar[Request | None] = ContextVar("owen_request", default=None)

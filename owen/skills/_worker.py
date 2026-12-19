@@ -12,6 +12,7 @@ import re
 import time
 from typing import Any
 
+from owen.core.request import CURRENT
 from owen.skills.base import ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -444,6 +445,8 @@ class Worker:
         now = _windows()
         if self.opening and time.monotonic() - self.opening[0] < 60:
             self.mine |= {h for h, _ in now} - self.opening[1]
+        if req := CURRENT.get():                  # the screen operator may clear its own work there without asking
+            req.windows |= self.mine
         return [(h, t) for h, t in now if h in self.mine]
 
     def _new_tabs(self, before: dict[tuple, str], wait: float = 2.0) -> None:
@@ -462,6 +465,9 @@ class Worker:
         for k in list(self.my_tabs):              # names change as pages load
             if k in now:
                 self.my_tabs[k] = now[k]
+        if req := CURRENT.get():
+            from owen.skills._operator import _page
+            req.made |= {(k[0], _page(n)) for k, n in self.my_tabs.items()}
 
     def _tidy(self, keep: list[str]) -> None:
         """Ask the others to close, as the X button does: unsaved work still gets its own question from the app."""

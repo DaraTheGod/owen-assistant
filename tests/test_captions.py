@@ -60,6 +60,18 @@ def test_a_new_setting_is_added_to_an_old_config():
         add_yaml_scalar(old, ["nope", "x"], 1)
 
 
+def test_a_new_setting_deeper_down_is_added_too():
+    """2026-12-19: an installed config had no llm.routes.control, so the AI models page couldn't save at all."""
+    old = ("llm:\n  providers:\n    openrouter:\n      api_key: ${OPENROUTER_API_KEY}\n  routes:   # by job\n"
+           "    fast: a/b\n    smart: c/d\n\n  monthly_budget_usd: 5\nvoice:\n  x: 1\n")
+    new = add_yaml_scalar(old, ["llm", "routes", "control"], "meta/muse-ember-1.1")
+    cfg = yaml.safe_load(new)
+    assert cfg["llm"]["routes"] == {"fast": "a/b", "smart": "c/d", "control": "meta/muse-ember-1.1"}
+    assert cfg["llm"]["monthly_budget_usd"] == 5 and "${OPENROUTER_API_KEY}" in new
+    with pytest.raises(KeyError):
+        add_yaml_scalar(old, ["llm", "routes", "fast", "x"], 1)      # fast is a value, not a section
+
+
 def test_saving_falls_back_to_adding(tmp_path):
     f = tmp_path / "config.yaml"
     f.write_text("ui:\r\n  overlay: true\r\nvoice:\r\n  ptt_hotkey: x\r\n", encoding="utf-8")

@@ -53,7 +53,10 @@ def upgrade(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_config(path: Path | None = None) -> dict[str, Any]:
-    load_dotenv(ROOT / ".env")
+    # .env wins over Windows' own environment variables: a key replaced in the Control Center (which writes .env)
+    # must not come back as the old one after a restart (2026-12-19: an expired OPENROUTER_API_KEY was also set
+    # in Windows, so the new key in .env would have been ignored at every start).
+    load_dotenv(ROOT / ".env", override=True)
     DATA.mkdir(exist_ok=True)
     with open(path or ROOT / "config.yaml", encoding="utf-8") as f:
         return upgrade(_expand_env(yaml.safe_load(f) or {}))

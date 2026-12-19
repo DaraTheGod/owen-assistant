@@ -82,30 +82,52 @@ def set_yaml_scalar(text: str, path: list[str], value: Any) -> str:
     raise KeyError(".".join(path))
 
 
+def _find_block(lines: list[str], path: list[str]) -> tuple[int, int]:
+    """(line, indent) of the mapping `path` (e.g. ["llm", "routes"]) in the raw lines. KeyError if missing."""
+    depth, parent_indent, child_indent = 0, -1, None
+    for i, line in enumerate(lines):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = _KEY.match(line.rstrip("\r\n"))
+        if not m:
+            continue
+        indent = len(m["indent"])
+        if indent <= parent_indent:
+            break
+        if child_indent is None:
+            child_indent = indent
+        if indent != child_indent or m["key"] != path[depth]:
+            continue
+        if _split_comment(m["rest"])[0].strip():
+            break                                   # a value, not a section
+        if depth == len(path) - 1:
+            return i, indent
+        depth, parent_indent, child_indent = depth + 1, indent, None
+    raise KeyError(".".join(path))
+
+
 def add_yaml_scalar(text: str, path: list[str], value: Any) -> str:
-    """Add `key: value` at the end of a top-level section (an installed config.yaml from before a new setting).
-    Only for section.key paths; raises KeyError when the section is missing."""
-    if len(path) != 2:
+    """Add `key: value` at the end of its section (an installed config.yaml from before a new setting), at any
+    depth (ui.captions_you, llm.routes.control). Raises KeyError when the section itself is missing."""
+    if len(path) < 2:
         raise KeyError(".".join(path))
     lines = text.splitlines(keepends=True)
     eol = "\r\n" if text.count("\r\n") > text.count("\n") / 2 else "\n"
-    start = next((i for i, ln in enumerate(lines) if re.match(rf"^{re.escape(path[0])}\s*:\s*(#.*)?$", ln.rstrip("\r\n"))),
-                 None)
-    if start is None:
-        raise KeyError(".".join(path))
-    indent, last = "  ", start
+    start, own = _find_block(lines, path[:-1])
+    indent, last = " " * (own + 2), start
     for i in range(start + 1, len(lines)):
         ln = lines[i].rstrip("\r\n")
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
-        if not ln[0].isspace():
-            break                                   # the next section
+        lead = len(ln) - len(ln.lstrip())
+        if lead <= own:
+            break                                   # the section ended
         if last == start:
-            indent = ln[:len(ln) - len(ln.lstrip())]
+            indent = ln[:lead]
         last = i
     if not lines[last].endswith(("\n", "\r")):
         lines[last] += eol
-    lines.insert(last + 1, f"{indent}{path[1]}: {_fmt(value)}{eol}")
+    lines.insert(last + 1, f"{indent}{path[-1]}: {_fmt(value)}{eol}")
     return "".join(lines)
 
 

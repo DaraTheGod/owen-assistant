@@ -218,8 +218,10 @@ class FormPage(QWidget):
         return f.default if v is None else v
 
     def save(self) -> None:
-        changes = {f.path: self._value(f) for f in self.fields
-                   if self._value(f) != self._current(f)}
+        def changed(f: Field) -> bool:
+            new, now = self._value(f), self._current(f)
+            return new != now and not (new in ("", None) and now in ("", None))   # an empty box is not a change
+        changes = {f.path: self._value(f) for f in self.fields if changed(f)}
         if not changes:
             return
         try:

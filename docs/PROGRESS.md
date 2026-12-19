@@ -279,6 +279,17 @@ Fixed from these:
   `ui.captions_owen`, read live. The control center now shows a setting's default when an older installed
   config.yaml lacks it, and saving adds the missing line (`settings_io.add_yaml_scalar`) instead of failing.
 
+## Keys and settings, from the user's log (2026-12-19)
+- OpenRouter answered "401 API key expired" for every model: the user needs a new key (Control Center → AI models →
+  Keys → Set). The same key was also set as a Windows user variable, and `load_dotenv` didn't override it, so a key
+  replaced in the Control Center would have come back as the expired one at the next start. Now `.env` wins
+  (`load_dotenv(override=True)`).
+- "Couldn't save: 'llm.routes.control'": the installed config.yaml has no such line; adding a missing setting now
+  works at any depth (`settings_io.add_yaml_scalar`), and an empty box is no longer saved as a change.
+- Found, not fixed yet: with no wake model (`models/hey_owen.onnx` doesn't exist), "Owen, do X" said in one breath
+  goes through `_spoken_wake` (Whisper + cloud ears, 8 s cap), so live hearing only hears the follow-ups in a
+  conversation (`listen`). Only 1 live session was billed overnight.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
@@ -289,7 +300,7 @@ Fixed from these:
 2. Phase 10 only if something measured is slow.
 
 ## Git
-- Pushed up to: **092d85f** (2026-12-18). Local, not pushed: the commits after it.
+- Pushed up to: **c8f0dc1** (2026-12-19). Local, not pushed: the commits after it.
 
 ## Known issues / notes
 - 2026-12-18 18:21: the laptop hard-reset (Kernel-Power 41, bugcheck 0, no power button, on AC, ~7 GB free) during

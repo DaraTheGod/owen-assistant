@@ -11,6 +11,7 @@ import asyncio
 import base64
 import ctypes
 import logging
+import re
 from ctypes import wintypes
 from typing import Any
 
@@ -176,6 +177,15 @@ SETTINGS_PAGES: dict[str, str] = {
 }
 
 
+_DRAW = re.compile(r"\b(draw|drawing|sketch|illustrat\w*|paint (me|a|an|some)|picture of|make (me )?(a |an )?(picture|image))\b", re.I)
+_IN_PAINT = re.compile(r"\b(in|with|using|open)\s+(ms\s+|microsoft\s+)?paint\b|\bmspaint\b", re.I)
+
+
+def drawing_goal(goal: str) -> bool:
+    """A picture to be drawn (not 'the drawing tool' in Paint, which the user asked for by name)."""
+    return bool(_DRAW.search(goal)) and not _IN_PAINT.search(goal)
+
+
 def settings_uri(page: str) -> str:
     stop = {"settings", "setting", "page", "the", "open", "windows"}
     words = [w for w in (page or "").lower().split() if w not in stop]
@@ -225,6 +235,12 @@ def setup(context: dict) -> list[Tool]:
         goal = (goal or "").strip()
         if not goal:
             return "What should I do on the computer?"
+        tools = context.get("tools")
+        if drawing_goal(goal) and tools is not None and tools.get("make_design") is not None:
+            # 2026-12-19: a lighthouse drawn stroke by stroke with the mouse took 7 tries, 390 screen looks and never
+            # got clean. make_design draws the whole picture at once and checks it.
+            return ("Not done: computer_task doesn't draw pictures. Call make_design with the picture's full brief "
+                    "(what it shows, details, colours); do any other part of the request with its own tool.")
         jobs = context.get("jobs")
         if background and jobs:
             job = jobs.start(f"Computer task: {goal[:40]}", lambda: run_task(context, goal))
@@ -259,7 +275,8 @@ def setup(context: dict) -> list[Tool]:
         tool("computer_task", "Use the laptop like a person: looks at the screen, clicks, types, scrolls and checks, "
              "step after step, in ANY app or website until the whole goal is done. Use it for everything that "
              "happens inside an app or page: find, select, play, open a chat, write a message, fill a form, "
-             "change a setting. It asks the user itself before sending, deleting or buying.",
+             "change a setting. It asks the user itself before sending, deleting or buying. Not for drawing or "
+             "making pictures (make_design does that at once) and not for closing apps (close_app).",
              {"goal": {"type": "string", "description": "The complete goal in one go, with every detail the user "
                        "gave and what 'it' or 'that' refers to. Not a list of clicks."}})(task_t),
     ]

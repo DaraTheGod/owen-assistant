@@ -28,16 +28,24 @@ PHOTOPEA = "https://www.photopea.com#"
 PROMPT = """You are a senior graphic designer. Make the design the brief asks for as ONE complete SVG document. Reply with
 the SVG only: no words before or after, no code fence.
 
-The design
-- Follow the style the brief names faithfully: its typical colours, shapes, type, spacing and layout, as a designer who
-  knows it well would. No style named? Choose one that suits the subject and say it in a comment at the top.
-- Real, finished content: a strong headline, a short supporting line, and the details the brief gives. Use only facts from the
-  brief; never invent an address, phone number, price, date or website. A small decorative graphic (drawn with shapes) is
-  welcome. Clear hierarchy, aligned edges, generous margins, nothing touching the canvas edge by accident.
+First decide what it is
+- A PICTURE (a drawing of a thing or a scene: "draw a lighthouse", "a cat", "a house by a lake"): a finished
+  illustration with no text unless the brief asks for words. Plan it like an illustrator before writing: the subject large
+  and centred, a background (sky, ground, water...) that fills the canvas, then the details the brief asks for. Build each
+  object from clean shapes with real proportions (a tower tapers, a roof sits on its walls, windows line up), layered back
+  to front. Colour: a harmonious palette of 4 to 7 colours with light and shade (a darker side, a highlight); simple
+  line-art only if the brief asks for black and white. "More detail" means more parts that belong (stripes, windows,
+  railing, rocks, waves, light beams, birds, clouds), never random marks.
+- A DESIGN (poster, flyer, banner, logo, post, card, menu, mockup): follow the style the brief names faithfully: its
+  typical colours, shapes, type, spacing and layout, as a designer who knows it well would. No style named? Choose one
+  that suits the subject and say it in a comment at the top. Real, finished content: a strong headline, a short supporting
+  line, and the details the brief gives. Use only facts from the brief; never invent an address, phone number, price, date
+  or website. A small decorative graphic (drawn with shapes) is welcome. Clear hierarchy, aligned edges, generous margins,
+  nothing touching the canvas edge by accident.
 
 Technical rules (the file is opened in Photopea, every element becomes a layer)
-- Root: <svg xmlns="http://www.w3.org/2000/svg" width=W height=H viewBox="0 0 W H">. Size from the brief; otherwise poster
-  1080x1350, square post 1080x1080, story 1080x1920, banner 1500x500, flyer 1240x1754, logo 1000x1000.
+- Root: <svg xmlns="http://www.w3.org/2000/svg" width=W height=H viewBox="0 0 W H">. Size from the brief; otherwise picture
+  1200x900, poster 1080x1350, square post 1080x1080, story 1080x1920, banner 1500x500, flyer 1240x1754, logo 1000x1000.
 - First element: a <rect> covering the whole canvas as the background.
 - Only rect, circle, ellipse, line, polyline, polygon, path, text, tspan, g, linearGradient, radialGradient, stop.
   No filters, masks, clipPaths, patterns, images, scripts, CSS <style>, or external links.
@@ -186,9 +194,12 @@ async def _run(page: Any, script: str) -> None:
 LOOK = """This is a design that was just opened in Photopea (the picture in the middle; ignore Photopea's own menus,
 panels and ads). The brief was: {brief}
 
-Check it like a strict art director. Problems to look for: text cut off, overlapping or running off the canvas; text hard to
-read on its background; a plain default font where a bold display font was clearly meant; shapes misaligned or crowded;
-the style not looking like what the brief asked; something from the brief missing. Small taste questions don't count.
+Check it like a strict art director. For a picture: is the subject clearly what was asked, large and well placed, with
+believable proportions (parts that belong together touch and line up, nothing floating or cut in half), the details and
+colours the brief asked for, and no stray shapes or marks? For a design: text cut off, overlapping or running off the
+canvas; text hard to read on its background; a plain default font where a bold display font was clearly meant; shapes
+misaligned or crowded; the style not looking like what the brief asked; something from the brief missing. Small taste
+questions don't count.
 Reply with OK alone if it is good. Otherwise reply with a short numbered list of concrete fixes (what, where, how)."""
 
 
@@ -274,9 +285,11 @@ def setup(context: dict) -> list[Tool]:
         return await make_design(context, brief, change)
 
     return [tool("make_design",
-                 "Design anything visual - poster, flyer, banner, logo, social post, card, menu, UI mockup - in any style "
-                 "the owner names, and open it in Photopea as editable layers. Give the whole brief: what it is for, the "
-                 "words to use, style, colours, size. To adjust the last design, give only `change` (e.g. 'bigger title').",
+                 "Draw or design anything visual - a drawing or picture of anything (a lighthouse, a house, an animal, "
+                 "a scene), an illustration, poster, flyer, banner, logo, social post, card, menu, UI mockup - in any "
+                 "style, and open it in Photopea as editable layers. The whole picture is made at once and checked, "
+                 "never stroke by stroke. Give the whole brief: what it shows, details, style, colours, size. To adjust "
+                 "the last one, give only `change` (e.g. 'add colour', 'more detail', 'bigger title').",
                  {"brief": {"type": "string", "description": "What to design, with every detail the owner gave"},
                   "change": {"type": "string", "description": "Only for fixing the last design: what to change"}},
                  safety=Safety.NOTIFY,

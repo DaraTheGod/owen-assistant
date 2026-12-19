@@ -47,7 +47,13 @@ PROCESS_NAMES: dict[str, list[str]] = {
     "task manager": ["taskmgr"], "notepad": ["notepad"], "telegram": ["telegram"],
     "spotify": ["spotify"], "discord": ["discord"], "teams": ["ms-teams", "teams"],
     "outlook": ["olk", "outlook"], "paint": ["mspaint"],
+    # 2026-12-19: "close the terminal" found no window (only "wt" was known), so the screen operator went looking and
+    # opened PowerShell again and again. Every console a person calls "the terminal":
+    "terminal": ["windowsterminal", "wt", "openconsole", "powershell", "pwsh", "cmd", "conhost"],
+    "windows terminal": ["windowsterminal", "wt", "openconsole"], "the terminal": ["windowsterminal", "wt", "powershell", "pwsh", "cmd"],
+    "powershell": ["powershell", "pwsh"], "command prompt": ["cmd"], "cmd": ["cmd"],
 }
+CONSOLES = {"windowsterminal", "wt", "openconsole", "powershell", "pwsh", "cmd", "conhost"}
 
 
 def norm(s: str) -> str:
@@ -284,6 +290,10 @@ def close_app(name: str) -> str:
         return f"Closed the {name} tab{'s' if n > 1 else ''}."
     key = name.strip().lower()
     targets = PROCESS_NAMES.get(key) or [norm(name)]
+    if set(targets) & CONSOLES:
+        # Consoles also run unseen (VS Code's terminal, Owen's own commands, other tools): with no window there is
+        # nothing the user means, and stopping those processes would break other work.
+        return f"No {name} window is open, so there is nothing to close."
     killed = 0
     for p in psutil.process_iter(["name", "pid"]):
         pname = norm(Path(p.info["name"] or "").stem)

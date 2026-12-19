@@ -596,6 +596,21 @@ def _attr(o: Any, k: str, d: Any = None) -> Any:
     return o.get(k, d) if isinstance(o, dict) else getattr(o, k, d)
 
 
+_CLOSE = re.compile(r"\b(close|quit|exit|shut|kill|get rid of)\b", re.I)
+_CONSOLE_WORDS = {"terminal", "powershell", "pwsh", "cmd", "console", "command"}
+
+
+def closing(goal: str, app: str) -> bool:
+    """Does the goal ask to close this app? (2026-12-19: asked to close the terminal, the operator opened PowerShell
+    seven times looking for it.)"""
+    # what is to be closed: the words after "close" up to the next part of the sentence ("and open Chrome" is not it)
+    closed = " ".join(re.split(r"\b(?:and|then|after that|but)\b|[,.;]", m.group(0) + rest)[0]
+                      for m in _CLOSE.finditer(goal) for rest in [goal[m.end():]])
+    g = set(re.findall(r"[a-z]{3,}", closed.lower())) - {"close", "quit", "exit", "shut", "kill", "get", "rid", "the"}
+    a = set(re.findall(r"[a-z]{3,}", app.lower())) - {"app", "the", "windows", "window"}
+    return bool(a & g) or bool(a & _CONSOLE_WORDS and g & _CONSOLE_WORDS)
+
+
 _SOUND_GOAL = re.compile(r"\b(play|playing|song|music|listen|video|album|playlist|podcast)\b", re.I)
 _PLAY = re.compile(r"^\W*(play|pause|resume)\b", re.I)
 
@@ -986,6 +1001,9 @@ class Operator:
         if t is None:
             return f"Error: {name} isn't available."
         arg = {"name": str(a.get("name") or "")} if name == "open_app" else {"site": str(a.get("site") or "")}
+        if name == "open_app" and closing(self.goal, arg["name"]):
+            return ("Error: the goal is to CLOSE it, so never open it. If no window of it is open, it is already "
+                    "closed: say so and finish.")
         if name == "open_website":
             host = re.sub(r"^(https?://)?(www\.|m\.)?", "", arg["site"].lower()).split("/")[0].split(".")[0]
             if len(host) > 2 and host in self.view.title.lower().replace(" ", ""):

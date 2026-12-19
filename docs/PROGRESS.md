@@ -290,6 +290,19 @@ Fixed from these:
   goes through `_spoken_wake` (Whisper + cloud ears, 8 s cap), so live hearing only hears the follow-ups in a
   conversation (`listen`). Only 1 live session was billed overnight.
 
+## Think first, right tool (2026-12-19, from the lighthouse log)
+- The log: "draw a simple lighthouse" went to computer_task, which drew stroke by stroke with the mouse (391 screen
+  looks, 3.3 M of the day's 4.2 M tokens, 7 tries, undo after undo, never clean). "Close the terminal" opened PowerShell
+  again and again: "terminal" only matched `wt`, so no window was found and the operator went looking.
+- Done (item 1 of the plan): the brain's rules say think first and pick the surest, fastest way; pictures go to
+  make_design (its prompt now draws PICTURES as finished illustrations - subject, background, light and shade - besides
+  designs; its check judges proportions and stray marks); computer_task refuses drawing goals in code and points to
+  make_design (unless the user names Paint). Closing: every console counts as "the terminal"; with no console window,
+  close_app never stops console processes (VS Code's terminal, Owen's own commands); the operator refuses to open an
+  app the goal asks to close (`_operator.closing`).
+- Still to do from the plan: no yes for undoing Owen's own work; a budget per request and stopping when stuck; fewer
+  tokens per screen look; lessons Owen remembers per app/site; no double replies or stale questions; spending shown.
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.

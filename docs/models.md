@@ -1,10 +1,26 @@
 # Choosing models and providers
 
-Owen works with OpenRouter out of the box: one key gives it every model it needs. You can also use other
-services, such as DeepSeek, Anthropic, OpenAI or Groq, or free local models through Ollama. This page shows how.
+Owen works with OpenRouter out of the box: one key gives it every model it needs. You can also use your own key
+from DeepSeek, Anthropic, OpenAI, Groq, Google Gemini or Mistral, any other OpenAI-compatible service, or free
+local models through Ollama.
 
-Edit `config.yaml` (installed: `%LOCALAPPDATA%\Programs\Owen\config.yaml`; from source you can use
-`config.local.yaml` instead). Restart Owen after changing providers.
+## The easy way: the Control Center
+
+1. Open the Control Center (double-click Owen's tray icon, or say "open your settings") and go to **AI models**.
+2. Scroll to **Your own providers** and pick the provider from the list. Its address is filled in for you.
+3. Click **Get a key**: the provider's page opens. Make a key there and paste it into **API key**.
+   (Ollama runs on your PC and needs no key.)
+4. Click **Test and save**. Owen asks the provider for its list of models (free). If it works, the provider is
+   saved: the address in the settings, the key only in `.env`.
+5. Pick a **Model** from the list and its job (**Fast**, **Smart**, **Vision** or **Screen control**), then click
+   **Use this model**. Owen uses it from the next request; no restart.
+
+To go back to OpenRouter, type the old model name (for example `meta/muse-ember-1.1`) in the box at the top of the
+page and click **Save**.
+
+If the test fails, the message says why: a wrong or inactive key, a wrong address, or Ollama not running.
+
+The rest of this page explains what happens underneath, and how to do it by hand.
 
 ## How Owen picks a model
 
@@ -26,9 +42,10 @@ The start of the model's name says which service runs it:
 
 If a model fails (error, timeout), Owen tries the models under `llm: fallback:` in order.
 
-## Adding a provider
+## Adding a provider by hand
 
-Any service with an **OpenAI-compatible** API works. Three steps:
+Any service with an **OpenAI-compatible** API works. Edit `config.yaml` (installed:
+`%LOCALAPPDATA%\Programs\Owen\config.yaml`; from source, `config.local.yaml`), then restart Owen. Three steps:
 
 **1. List it under `llm: providers:`** with its address and a key taken from `.env`:
 
@@ -113,4 +130,4 @@ Local models cost nothing, but they are slower and make more mistakes, especiall
    unknown model name); Owen then tries the fallback list. Each answer is recorded in `data/usage.jsonl` with the
    model that gave it, and the Control Center dashboard shows the spending.
 
-The keys page in the Control Center only has fields for OpenRouter and AssemblyAI. Other keys go into `.env` by hand.
+Keys you add in the Control Center go into `.env` as `NAME_API_KEY` (for example `DEEPSEEK_API_KEY`).

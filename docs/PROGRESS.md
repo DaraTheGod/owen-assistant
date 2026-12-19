@@ -352,6 +352,11 @@ Fixed from these:
   stay ignored; `tests/test_public_repo.py` fails if they are tracked or personal values reach `config.yaml`.
 - Removed a pasted chat wrapper from the top and end of `PLAN.md`. History scan (77 commits): no keys, `.env`,
   profile or data ever committed; author email is the GitHub noreply.
+- 0.1.1: Control Center "Your own providers" (`owen/llm/providers.py`: presets, `save` into config.yaml via
+  `settings_io.put_yaml_section` or into config.local.yaml, free "Test" = GET /models, http only for this PC) and
+  "Use this model" per job, no restart; model names with an unknown provider are refused on Save. "About you" page
+  writes the profile file (owen.profile.path, else data/PROFILE.md), refuses real secret values. Tests:
+  `test_providers.py`, `test_control_center.py` (off-screen window, fake Owen, temp files).
 - `docs/models.md`: how to use other providers (DeepSeek, Anthropic, OpenAI, Groq, Ollama) per job, and what needs OpenRouter.
 - v0.1.0 tagged; the owner makes the GitHub release with `OwenSetup.exe` (built and installed 18:02). The owner skips the
   GitHub description and private reporting settings. The first Actions run passed on windows-latest.

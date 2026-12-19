@@ -2,7 +2,8 @@
 
 The file can be long, so it is not sent with every request. Owen always carries a short brief (written once by the model,
 again when the file changes) and adds the parts of the file that fit what the user just said. The `about_me` tool reads
-more. The file stays the user's: Owen never changes it, and it is never part of the repo or the installer."""
+more. The file stays the user's: Owen never changes it on its own (the user edits it, or uses the Control Center's
+"About you" page), and it is never part of the repo or the installer."""
 from __future__ import annotations
 
 import asyncio

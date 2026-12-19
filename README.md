@@ -35,6 +35,8 @@ you would: it opens apps and websites, reads the screen, clicks and types, and a
 1. Download `OwenSetup.exe` from [Releases](https://github.com/DaraTheGod/owen-assistant/releases).
 2. Run it. It needs no admin rights and installs to `%LOCALAPPDATA%\Programs\Owen`.
 3. Open the Control Center from the tray icon and paste your OpenRouter key under **AI models**.
+   (Or add your own DeepSeek, Anthropic, OpenAI, Groq, Gemini or Mistral key, or Ollama, on the same page.)
+4. Optional: on the **About you** page, tell Owen your name, city, work and how you like answers.
 
 Windows SmartScreen may warn that the installer is from an unknown publisher, because it is not code-signed yet.
 Upgrades keep your settings, keys and data.
@@ -102,9 +104,11 @@ else, and there is no telemetry.
   live. Put no keys there; write `${ENV_VAR}` and keep the value in `.env`.
 - `config.local.yaml` (optional, git-ignored) is read on top of `config.yaml`. Put your own folders and
   preferences there when you work from source.
-- Models and providers: OpenRouter by default. DeepSeek, Anthropic, OpenAI, Groq, local Ollama or any
-  OpenAI-compatible service can be set per job. See [docs/models.md](docs/models.md).
-- `PROFILE.md` (optional, git-ignored) tells Owen about you: name, city, how you like answers.
+- Models and providers: OpenRouter by default. Your own DeepSeek, Anthropic, OpenAI, Groq, Gemini or Mistral key,
+  local Ollama, or any OpenAI-compatible service can be added in the Control Center (**AI models > Your own
+  providers**) and chosen per job. See [docs/models.md](docs/models.md).
+- About you: the Control Center's **About you** page (a `PROFILE.md` file, git-ignored and never in the installer)
+  tells Owen your name, city, work and how you like answers.
 - Wake word: Owen uses an openWakeWord model at `models/hey_owen.onnx`. Until you train one, Ctrl+Alt+O works on
   its own. See [docs/wake-word.md](docs/wake-word.md).
 

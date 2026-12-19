@@ -133,6 +133,42 @@ def add_yaml_scalar(text: str, path: list[str], value: Any) -> str:
     return "".join(lines)
 
 
+def put_yaml_section(text: str, parent: list[str], name: str, values: dict[str, str]) -> str:
+    """Add or replace the mapping `name` inside `parent` (e.g. llm.providers.deepseek), keeping everything else.
+    `values` are raw YAML (already formatted). KeyError when `parent` is missing."""
+    lines = text.splitlines(keepends=True)
+    eol = "\r\n" if text.count("\r\n") > text.count("\n") / 2 else "\n"
+    start, own = _find_block(lines, parent)
+    child, end, mine, mine_end = None, start, None, None
+    for i in range(start + 1, len(lines)):
+        ln = lines[i].rstrip("\r\n")
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        lead = len(ln) - len(ln.lstrip())
+        if lead <= own:
+            break                                   # the parent ended
+        child = lead if child is None else child
+        if mine is not None and mine_end is None and lead <= child:
+            mine_end = i                            # the next sibling after ours
+        m = _KEY.match(ln)
+        if lead == child and m and m["key"] == name:
+            mine = i
+        end = i
+    child = own + 2 if child is None else child
+    pad = " " * child
+    block = [f"{pad}{name}:{eol}"] + [f"{pad}  {k}: {v}{eol}" for k, v in values.items()]
+    if mine is not None:
+        stop = mine_end if mine_end is not None else end + 1
+        while stop > mine + 1 and not lines[stop - 1].strip():
+            stop -= 1                               # keep the blank lines after it
+        lines[mine:stop] = block
+    else:
+        if not lines[end].endswith(("\n", "\r")):
+            lines[end] += eol
+        lines[end + 1:end + 1] = block
+    return "".join(lines)
+
+
 def save_yaml_values(file: Path, changes: dict[tuple[str, ...], Any]) -> None:
     text = file.read_text(encoding="utf-8")
     for path, value in changes.items():

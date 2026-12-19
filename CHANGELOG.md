@@ -4,6 +4,22 @@ All notable changes to Owen are listed here. Versions follow [Semantic Versionin
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-19
+
+### Added
+- **Your own providers** in the Control Center (AI models page): pick DeepSeek, Anthropic, OpenAI, Groq, Google
+  Gemini, Mistral, Ollama or any OpenAI-compatible service, paste the key ("Get a key" opens the provider's page),
+  then "Test and save" checks it for free and lists its models. "Use this model" gives a model a job (fast, smart,
+  vision, screen control) with no restart. Keys go only into `.env`; a key is never sent over plain http.
+- **About you** page in the Control Center: tell Owen your name, city, work, projects and how you like answers.
+  Saved in your private `PROFILE.md` and used from the next request. Real secrets (card numbers, keys) are refused.
+- A note at the top of the AI models page explains how models and providers work, with a link to the guide.
+- [docs/models.md](docs/models.md): the guide to models and providers.
+
+### Changed
+- The AI models page scrolls, and its Save button sits right under the model boxes.
+- Saving a model like `deepseek:...` before DeepSeek is set up now says so, instead of failing later.
+
 ## [0.1.0] - 2026-12-19
 
 The first public release.
@@ -35,5 +51,6 @@ The first public release.
 ### Install
 - Windows installer (no admin rights); upgrades keep settings, keys and data.
 
-[Unreleased]: https://github.com/DaraTheGod/owen-assistant/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/DaraTheGod/owen-assistant/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/DaraTheGod/owen-assistant/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/DaraTheGod/owen-assistant/releases/tag/v0.1.0

@@ -14,10 +14,10 @@ from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QStackedWidget, QTableWidget,
+    QCheckBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QComboBox,
 )
 
@@ -104,17 +104,56 @@ ALERTS = [
           hint="names go in config.yaml under proactive: vip"),
     Field(("proactive", "morning_briefing"), "Morning briefing", "bool"),
 ]
+GUIDE = REPO + "/blob/main/docs/models.md"
+MODELS_INTRO = (
+    "Owen gives each job its own model. A name like <b>meta/muse-ember-1.1</b> runs on OpenRouter: one key for "
+    "every model. To use your own DeepSeek, Anthropic, OpenAI, Groq, Gemini or Mistral key, or free models on this "
+    "PC (Ollama), add the provider under <b>Your own providers</b> below and pick its model there. You can also type "
+    "<b>provider:model</b> here, e.g. deepseek:deepseek-chat. "
+    f'<a href="{GUIDE}" style="color:#7aa7ff">Full guide</a>')
+ABOUT_YOU_INTRO = (
+    "Tell Owen about yourself, in your own words: your name, where you live, your work or school, your projects, "
+    "and how you like answers. Owen keeps a short summary in mind and uses the parts that fit what you ask. "
+    "It stays in a file on this PC; parts of it go to the AI model with your requests, as background. "
+    "Never write passwords or card numbers here.")
+ABOUT_YOU_TEMPLATE = """# About me
+Name:
+I live in:
+I work / study:
+My projects:
+What I enjoy:
+
+# How I like Owen to talk to me
+- 
+
+# Rules for Owen
+- 
+"""
+_MODEL_HINT = "an OpenRouter name, or provider:model"
 MODELS = [
-    Field(("llm", "routes", "fast"), "Fast model"),
-    Field(("llm", "routes", "smart"), "Smart model"),
-    Field(("llm", "routes", "vision"), "Vision model"),
-    Field(("llm", "routes", "control"), "Screen control model", hint="must support images and tools"),
+    Field(("llm", "routes", "fast"), "Fast model (chat, simple tasks)", hint=_MODEL_HINT),
+    Field(("llm", "routes", "smart"), "Smart model (hard questions)", hint=_MODEL_HINT),
+    Field(("llm", "routes", "vision"), "Vision model (sees the screen)", hint="must see images; " + _MODEL_HINT),
+    Field(("llm", "routes", "control"), "Screen control model", hint="must see images and use tools"),
     Field(("llm", "monthly_budget_usd"), "Monthly budget (USD)", "float", lo=0, hi=1000, step=1),
     Field(("agent", "max_tool_steps"), "Max tool steps per request", "int", lo=1, hi=50),
     Field(("agent", "history_turns"), "Short-term memory (messages)", "int", lo=0, hi=200),
 ]
 SECRETS = [("OPENROUTER_API_KEY", "OpenRouter API key"),
            ("ASSEMBLYAI_API_KEY", "AssemblyAI key (live hearing)")]
+
+
+class _Done(QObject):
+    """Brings a result from a worker thread back to the window's thread."""
+    done = Signal(object)
+
+
+def _scrolling(page: QWidget) -> QScrollArea:
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.NoFrame)
+    area.setWidget(page)
+    return area
 
 
 def _get(cfg: dict, path: tuple[str, ...]) -> Any:
@@ -152,13 +191,17 @@ def _tail(path, n: int = 200) -> str:
 class FormPage(QWidget):
     """A form bound to config.yaml fields, with Save."""
 
-    def __init__(self, title: str, fields: list[Field], owen: "Owen", on_saved: Callable[[set], None]) -> None:
+    def __init__(self, title: str, fields: list[Field], owen: "Owen", on_saved: Callable[[set], None],
+                 intro: str = "", check: Callable[[dict], str | None] | None = None) -> None:
         super().__init__()
-        self.fields, self.owen, self.on_saved = fields, owen, on_saved
+        self.fields, self.owen, self.on_saved, self.check = fields, owen, on_saved, check
         self.widgets: dict[tuple[str, ...], QWidget] = {}
         lay = QVBoxLayout(self)
         h = QLabel(title, objectName="h1")
         lay.addWidget(h)
+        if intro:
+            note = QLabel(intro, objectName="muted", wordWrap=True, openExternalLinks=True)
+            lay.addWidget(note)
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignRight)
         for f in fields:
@@ -170,14 +213,14 @@ class FormPage(QWidget):
             self.widgets[f.path] = w
             form.addRow(f.label, w)
         lay.addLayout(form)
-        self.extra = QVBoxLayout()
-        lay.addLayout(self.extra)
         row = QHBoxLayout()
         row.addStretch()
         save = QPushButton("Save")
         save.clicked.connect(self.save)
         row.addWidget(save)
-        lay.addLayout(row)
+        lay.addLayout(row)                          # right under its boxes, before any extra parts of the page
+        self.extra = QVBoxLayout()
+        lay.addLayout(self.extra)
         lay.addStretch()
 
     @staticmethod
@@ -226,6 +269,10 @@ class FormPage(QWidget):
         changes = {f.path: self._value(f) for f in self.fields if changed(f)}
         if not changes:
             return
+        problem = self.check(changes) if self.check else None
+        if problem:
+            QMessageBox.warning(self, "Owen", problem)
+            return
         try:
             (save_local_values if CONFIG.name == "config.local.yaml" else save_yaml_values)(CONFIG, changes)
         except (KeyError, ValueError, OSError) as e:
@@ -256,11 +303,13 @@ class ControlCenter(QWidget):
 
         self.add_section("Dashboard", self._dashboard())
         self.add_section("General", FormPage("General", GENERAL, owen, self._applied))
+        self.add_section("About you", self._about_you())
         self.add_section("Voice", FormPage("Voice", VOICE, owen, self._applied))
         self.add_section("Alerts", FormPage("Alerts", ALERTS, owen, self._applied))
-        models = FormPage("AI models", MODELS, owen, self._applied)
+        models = FormPage("AI models", MODELS, owen, self._applied, intro=MODELS_INTRO, check=self._check_models)
         self._secrets(models.extra)
-        self.add_section("AI models", models)
+        self._providers(models.extra, models)
+        self.add_section("AI models", _scrolling(models))
         self.add_section("Skills & safety", self._skills())
         self.add_section("Activity", self._activity())
         self.add_section("Memory", self._memory())
@@ -385,6 +434,255 @@ class ControlCenter(QWidget):
             info.setText("Live hearing — " + describe(LiveUsage(DATA / "live_usage.json").report(key)))
         refresh()
         self._refreshers.append(refresh)
+
+    def _about_you(self) -> QWidget:
+        """The user's own profile (PROFILE.md), written here instead of by hand. Read again at the next request."""
+        from pathlib import Path
+
+        import re
+
+        from owen.core.safety import has_key
+        from owen.skills.memory_tools import LONG_DIGITS
+
+        def secret_value(line: str) -> bool:           # a real secret, not a rule like "never type my passwords"
+            return bool(LONG_DIGITS.search(line) or has_key(line) or
+                        re.search(r"\b(pass(word|code)?|pin|otp|cvv)\s*[:=]\s*\S", line, re.I))
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.addWidget(QLabel("About you", objectName="h1"))
+        lay.addWidget(QLabel(ABOUT_YOU_INTRO, objectName="muted", wordWrap=True))
+        box = QPlainTextEdit()
+        box.setPlaceholderText(ABOUT_YOU_TEMPLATE)
+        lay.addWidget(box, 1)
+        where, save = QLabel(objectName="muted", wordWrap=True), QPushButton("Save")
+        row = QHBoxLayout()
+        row.addWidget(where, 1)
+        row.addWidget(save)
+        lay.addLayout(row)
+
+        def target() -> Path:
+            profile = getattr(self.owen, "profile", None)
+            return getattr(profile, "path", None) or DATA / "PROFILE.md"
+
+        def load() -> None:
+            p = target()
+            text = p.read_text(encoding="utf-8-sig", errors="replace") if p.is_file() else ""
+            box.setPlainText(text or ABOUT_YOU_TEMPLATE)
+            where.setText(f"Kept in {p}")
+
+        def do_save() -> None:
+            text = box.toPlainText()
+            if any(secret_value(line) for line in text.splitlines()):
+                QMessageBox.warning(self, "Owen", "That looks like a password, key or card number. Owen never keeps "
+                                                  "those: please remove it, then Save again.")
+                return
+            p = target()
+            try:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text.rstrip() + "\n", encoding="utf-8")
+            except OSError as e:
+                QMessageBox.warning(self, "Owen", f"Couldn't save: {e}")
+                return
+            profile = getattr(self.owen, "profile", None)
+            if profile is not None:
+                profile.path = p                       # read again (and summarized) at the next request
+            where.setText(f"Saved ✓ in {p}")
+            self.owen.bus.notify("Saved. Owen will use it from your next request.")
+
+        save.clicked.connect(do_save)
+        load()                                         # once: switching pages must not wipe what you are typing
+        return w
+
+    def _check_models(self, changes: dict) -> str | None:
+        from owen.llm import providers as P
+        specs = [v for path, v in changes.items() if path[:2] == ("llm", "routes")]
+        missing = P.unknown(specs, self.owen.cfg["llm"].get("providers", {}))
+        if missing:
+            return (f"“{missing[0]}” isn't set up yet. Add it under “Your own providers” (below) first, "
+                    "or use an OpenRouter model name (no prefix).")
+        return None
+
+    def _providers(self, lay: QVBoxLayout, page: FormPage) -> None:
+        """Add your own provider: pick, paste the key, Test and save, then pick a model and its job."""
+        import os
+        import webbrowser
+
+        from owen.llm import providers as P
+        lay.addWidget(QLabel("Your own providers", objectName="h2"))
+        lay.addWidget(QLabel(
+            "Use your own key from another AI company, or free models on this PC (Ollama).<br>"
+            "1. Pick the provider.<br>"
+            "2. Paste its key. “Get a key” opens the page where you make one.<br>"
+            "3. Press “Test and save”.<br>"
+            "4. Pick a model and the job it does, then press “Use this model”.<br>"
+            "Hearing your voice stays on OpenRouter or this PC; web search works best with OpenRouter.",
+            objectName="muted", wordWrap=True))
+        have = QLabel(objectName="muted", wordWrap=True)
+        lay.addWidget(have)
+
+        kind, name, url = QComboBox(), QLineEdit(), QLineEdit()
+        for n, p in P.PRESETS.items():
+            kind.addItem(p.label, n)
+        kind.addItem("Other (any OpenAI-compatible service)", "")
+        name.setPlaceholderText("short name, e.g. together")
+        url.setPlaceholderText("https://.../v1")
+        key = QLineEdit()
+        key.setEchoMode(QLineEdit.Password)
+        get_key = QPushButton("Get a key")
+        key_row = QHBoxLayout()
+        key_row.addWidget(key, 1)
+        key_row.addWidget(get_key)
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight)
+        form.addRow("Provider", kind)
+        form.addRow("Short name", name)
+        form.addRow("Address", url)
+        form.addRow("API key", key_row)
+        lay.addLayout(form)
+        go = QPushButton("Test and save")
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(go)
+        lay.addLayout(row)
+        status = QLabel(wordWrap=True)
+        lay.addWidget(status)
+
+        models, job, use = QComboBox(), QComboBox(), QPushButton("Use this model")
+        models.setEditable(True)
+        models.setMinimumWidth(260)
+        models.lineEdit().setPlaceholderText("Test first, or type a model name")
+        jobs = {"Fast (chat, simple tasks)": "fast", "Smart (hard questions)": "smart",
+                "Vision (sees the screen)": "vision", "Screen control": "control"}
+        job.addItems(list(jobs))
+        pick = QHBoxLayout()
+        pick.addWidget(QLabel("Model"))
+        pick.addWidget(models, 2)
+        pick.addWidget(QLabel("for"))
+        pick.addWidget(job, 1)
+        pick.addWidget(use)
+        lay.addLayout(pick)
+
+        def providers() -> dict:
+            return self.owen.cfg["llm"].setdefault("providers", {})
+
+        def refresh_have() -> None:
+            mine = [n for n in providers() if n != P.BUILT_IN]
+            if not mine:
+                have.setText("Set up now: none. Owen uses OpenRouter for everything.")
+                return
+            parts = []
+            for n in mine:
+                u = str(providers()[n].get("base_url", ""))
+                parts.append(f"<b>{n}</b> " + ("(key saved ✓)" if env_is_set(ENV, P.env_name(n)) or
+                                               os.environ.get(P.env_name(n)) else "(no key yet)"
+                                               if P.needs_key(u) else "(this PC, no key)"))
+            have.setText("Set up now: " + ", ".join(parts) + ". Use their models as name:model.")
+
+        def chosen() -> None:
+            n = kind.currentData()
+            preset = P.PRESETS.get(n)
+            name.setText(n or "")
+            url.setText(preset.base_url if preset else "")
+            name.setReadOnly(bool(preset))
+            get_key.setEnabled(bool(preset and preset.keys_page))
+            update_key()
+            models.clear()
+            if preset and preset.example:
+                models.setEditText(preset.example)
+
+        def update_key() -> None:
+            n, u = name.text().strip(), url.text().strip()
+            needed = P.needs_key(u) if u else True
+            key.setEnabled(needed)
+            saved = bool(n) and (env_is_set(ENV, P.env_name(n)) or bool(os.environ.get(P.env_name(n))))
+            key.setPlaceholderText("no key needed" if not needed else
+                                   "key saved ✓ (paste a new one to replace)" if saved else "paste the key")
+
+        def open_keys() -> None:
+            preset = P.PRESETS.get(kind.currentData())
+            if preset and preset.keys_page:
+                webbrowser.open(preset.keys_page)
+
+        done = _Done(self)
+        self._provider_signal = done                       # keep it alive
+
+        def test_and_save() -> None:
+            n, u, k = name.text().strip(), url.text().strip(), key.text().strip()
+            problem = P.check(n, u)
+            if problem:
+                status.setText(problem)
+                return
+            k = k or os.environ.get(P.env_name(n), "")
+            if P.needs_key(u) and not k:
+                status.setText("Paste the key first. “Get a key” opens the page where you make one.")
+                return
+            status.setText(f"Testing {n}…")
+            go.setEnabled(False)
+
+            def work() -> None:
+                try:
+                    done.done.emit((n, u, k, P.list_models(u, k), ""))
+                except P.ProviderError as e:
+                    done.done.emit((n, u, k, [], str(e)))
+            threading.Thread(target=work, daemon=True, name="owen-provider-test").start()
+
+        def tested(result: tuple) -> None:
+            n, u, k, found, error = result
+            go.setEnabled(True)
+            if error and QMessageBox.question(
+                    self, "Owen", f"The test didn't work:\n\n{error}\n\nSave {n} anyway?") != QMessageBox.Yes:
+                status.setText(error)
+                return
+            try:
+                P.save(CONFIG, n, u)
+                if k and P.needs_key(u):
+                    set_env_value(ENV, P.env_name(n), k)
+            except (KeyError, ValueError, OSError) as e:
+                status.setText(f"Couldn't save: {e}")
+                return
+            key.clear()
+            providers()[n] = {"base_url": u, **({"api_key": k} if P.needs_key(u) else {})}
+            self.owen.llm._clients.pop(n, None)            # rebuilt with the new address and key
+            log.info("provider %s saved (%d models listed)", n, len(found))
+            if found:
+                example = models.currentText().strip()
+                models.clear()
+                models.addItems(found[:500])
+                models.setCurrentText(example if example in found else found[0])
+                status.setText(f"{n} works ✓ and is saved: {len(found)} models. Pick one below and its job, "
+                               "then press “Use this model”.")
+            else:
+                status.setText(f"{n} is saved. Type a model name below (from the provider's website).")
+            refresh_have()
+            update_key()
+
+        def use_model() -> None:
+            n, m = name.text().strip(), models.currentText().strip()
+            if not m:
+                status.setText("Pick or type a model name first.")
+                return
+            if n not in providers():
+                status.setText("Press “Test and save” first, so Owen knows this provider.")
+                return
+            spec = m if m.startswith(n + ":") else f"{n}:{m}"
+            path = ("llm", "routes", jobs[job.currentText()])
+            box = page.widgets[path]
+            if isinstance(box, QLineEdit):
+                box.setText(spec)
+                page.save()
+                status.setText(f"{job.currentText().split(' (')[0]} model is now {spec} ✓. "
+                               "To go back, type the old name in the box above and press Save.")
+
+        kind.currentIndexChanged.connect(lambda _: chosen())
+        name.textChanged.connect(lambda _: update_key())
+        url.textChanged.connect(lambda _: update_key())
+        get_key.clicked.connect(open_keys)
+        go.clicked.connect(test_and_save)
+        done.done.connect(tested)
+        use.clicked.connect(use_model)
+        chosen()
+        refresh_have()
+        self._refreshers.append(refresh_have)
 
     def _apply_secret(self, name: str, value: str) -> None:
         """Update the in-memory provider key (config.yaml references it as ${NAME})."""
@@ -549,7 +847,7 @@ class ControlCenter(QWidget):
         lay = QVBoxLayout(w)
         lay.addWidget(QLabel(f"Owen {__version__}", objectName="h1"))
         txt = QLabel("A calm, capable desktop voice assistant. Open source (MIT): "
-                     f'<a href="{REPO}">{REPO.removeprefix("https://")}</a><br>'
+                     f'<a href="{REPO}" style="color:#7aa7ff">{REPO.removeprefix("https://")}</a><br>'
                      f"Config: {CONFIG}<br>Data: {DATA}<br><br>"
                      "Say “open your settings” or double-click the tray icon to open this window.",
                      objectName="muted")

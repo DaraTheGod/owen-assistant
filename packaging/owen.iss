@@ -8,7 +8,7 @@
 AppId=Owen
 AppName=Owen
 ; Keep in step with owen/__init__.py __version__ (a test checks).
-AppVersion=0.1.0
+AppVersion=0.1.1
 AppPublisher=Owen contributors
 AppPublisherURL=https://github.com/DaraTheGod/owen-assistant
 LicenseFile=..\LICENSE

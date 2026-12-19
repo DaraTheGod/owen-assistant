@@ -243,6 +243,9 @@ class Worker:
             known = await asyncio.to_thread(self.know, self.goal)
             if (profile := self.ctx.get("profile")) is not None:
                 known += profile.block(self.goal)
+            from owen.memory import lessons
+            if learned := lessons.STORE.block(self.goal, self.about):
+                known += "\n\n" + learned
             self.messages = [{"role": "system", "content": PROMPT.format(goal=self.goal, facts=known)},
                              {"role": "user", "content": (f"{self.about}\n\n" if self.about else "") + "Start."}]
         elif answer:

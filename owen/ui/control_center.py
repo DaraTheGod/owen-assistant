@@ -45,6 +45,7 @@ QPushButton:hover { background: #34456a; }
 QPushButton#danger { background: #5a2a2a; }
 QHeaderView::section { background: #1c1f26; border: none; padding: 4px; }
 QLabel#h1 { font-size: 15pt; font-weight: 600; }
+QLabel#h2 { font-size: 11pt; font-weight: 600; margin-top: 10px; }
 QLabel#muted { color: #8a91a0; }
 """
 
@@ -451,6 +452,32 @@ class ControlCenter(QWidget):
                 refresh()
         clear.clicked.connect(do_clear)
         self._refreshers.append(refresh)
+
+        # what Owen learned from its own work: how apps and sites work, what failed, what worked
+        from owen.memory import lessons
+        lay.addWidget(QLabel("What Owen learned from its own work", objectName="h2"))
+        lay.addWidget(QLabel("How apps and sites work, and ways that failed or worked. Owen reads these before similar "
+                             "work.", objectName="muted"))
+        learned = QListWidget()
+        lay.addWidget(learned)
+        forget = QPushButton("Forget this lesson", objectName="danger")
+        lay.addWidget(forget, 0, Qt.AlignRight)
+
+        def refresh_lessons() -> None:
+            learned.clear()
+            for x in sorted(lessons.STORE.all(), key=lambda x: (x.where, x.kind)):
+                learned.addItem(x.line()[2:])
+                learned.item(learned.count() - 1).setData(Qt.UserRole, (x.where, x.text))
+            if not learned.count():
+                learned.addItem("(nothing yet)")
+
+        def do_forget() -> None:
+            it = learned.currentItem()
+            key = it.data(Qt.UserRole) if it else None
+            if key and lessons.STORE.forget(key[0], key[1]):
+                refresh_lessons()
+        forget.clicked.connect(do_forget)
+        self._refreshers.append(refresh_lessons)
         return w
 
     def _routines(self) -> QWidget:

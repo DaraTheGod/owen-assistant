@@ -677,6 +677,10 @@ class Operator:
                         f"before finishing.{last}")
             self.req.looks += 1
             self.view = await asyncio.to_thread(self.look)
+            if round_no == 1:                     # what earlier work taught about this app or site
+                from owen.memory import lessons
+                if learned := lessons.STORE.block(self.goal, self.view.title, self.view.process, k=6):
+                    messages[0]["content"] += "\n\n" + learned
             if self.claim is not None and self.view.hwnd and self._key() != self.claim:
                 if self.view.hwnd != self.claim[0]:   # open_app / open_website brought up a new window...
                     self.windows.add(self.view.hwnd)
@@ -1191,5 +1195,8 @@ async def operate(context: dict, goal: str, **kw: Any) -> str:
         if "youtube" in op.view.title.lower():   # a video it started may begin with an ad a moment later
             _ads.watch()
         context["operator_last"] = {"goal": goal, "did": op.did, "question": op.question, "at": time.monotonic()}
+        from owen.memory import lessons
+        if not op.question and lessons.worth_learning(len(op.did), out):
+            lessons.learn_later(context.get("llm"), f"{goal} (in {op.view.title[:60]} [{op.view.process}])", op.did, out)
         log.info("operator finished after %d actions", len(op.did))
         return out

@@ -56,6 +56,14 @@ def no_real_players(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def own_lessons(monkeypatch, tmp_path):
+    """Tests never read or write the lessons Owen learned on this laptop."""
+    from owen.memory import lessons
+    monkeypatch.setattr(lessons.STORE, "path", tmp_path / "lessons.json")
+    return lessons.STORE
+
+
+@pytest.fixture(autouse=True)
 def no_live_hearing(monkeypatch):
     """Tests never stream the microphone to the live speech service (a test that needs it passes a fake)."""
     monkeypatch.delenv("ASSEMBLYAI_API_KEY", raising=False)

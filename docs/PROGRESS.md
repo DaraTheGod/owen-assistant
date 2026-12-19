@@ -310,8 +310,14 @@ Fixed from these:
   list is 2.3k -> 1.7k tokens (each description once; effect explained in the rules), the rules 1.3k -> 0.9k (drawing
   and music/video rules only when the goal needs them), at most 100 controls (was 130), and past 10 rounds the older
   ones fold into one note (what was done + page text read), so a long run stops growing.
-- Still to do from the plan: lessons Owen remembers per app/site; no double replies or stale questions; spending
-  shown; then a live lighthouse test and a build.
+- Done (item 5): Owen learns from its own work. `memory/lessons.py` keeps short lessons per app or site
+  (`data/lessons.json`, git-ignored, kept by the installer): how it works, what failed, what worked; learned again =
+  surer, newest experience wins, least sure forgotten first, secrets refused. After a screen run or a task that got
+  stuck, failed or took 8+ steps, one cheap fast-model reflection writes 0-3 lessons, in the background. The worker's
+  facts and the operator's rules get the lessons for the apps/sites named in the goal or in front (as information).
+  Control Center > Memory lists them, with "Forget this lesson".
+- Still to do from the plan: no double replies or stale questions; spending shown; then a live lighthouse test and a
+  build.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

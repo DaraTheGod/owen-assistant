@@ -45,6 +45,11 @@ async def run_task(context: dict, goal: str, about: str = "", answer: str = "") 
         return "I lost the connection to my models and stopped there." + worker.so_far()
     finally:
         IN_TASK.reset(token)
+    from owen.memory import lessons
+    if not worker.question and (worker.screen_fails or lessons.worth_learning(len(worker.evidence), result)):
+        # what went wrong or took long: remember how to do it better next time
+        steps = [" ".join(e.split())[:160] for e in worker.evidence]
+        lessons.learn_later(context.get("llm"), goal, steps, result)
     # people add things bit by bit: keep what it knows
     context["tasks_open"] = [*(context.get("tasks_open") or []), (worker, time.monotonic())][-KEPT:]
     return result

@@ -61,6 +61,36 @@ def nothing_in_common(a: str, b: str) -> bool:
     return bool(words(a)) and bool(words(b)) and not words(a) & words(b)
 
 
+def _norm(t: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9']+", t.lower()))
+
+
+def same_words(a: str, b: str) -> bool:
+    """The same sentence, give or take a few words (one may be the end of the other)."""
+    from difflib import SequenceMatcher
+    x, y = _norm(a), _norm(b)
+    if not x or not y:
+        return False
+    short, long_ = sorted((x, y), key=len)
+    return SequenceMatcher(None, x, y).ratio() >= 0.85 or (len(short.split()) >= 5 and short in long_)
+
+
+def copied(better: str, laptop: str, situation: str) -> bool:
+    """The cloud wrote down an earlier sentence from the situation, not the audio: the laptop heard something else
+    altogether. (2026-12-19: room talk 'The chat will be locked, you know.' came back as the owner's request from 15 s
+    before, and it was answered twice.)"""
+    if len(_norm(better).split()) < 5:
+        return False
+    said = [line.split(":", 1)[1] for line in situation.splitlines() if line.startswith("User said:")]
+    return any(same_words(better, s) for s in said) and not same_words(better, laptop) and \
+        _overlap(better, laptop) < 0.5
+
+
+def _overlap(a: str, b: str) -> float:
+    x, y = set(_norm(a).split()) - _SMALL, set(_norm(b).split()) - _SMALL
+    return len(x & y) / max(1, min(len(x), len(y))) if x and y else 0.0
+
+
 def clean(text: str) -> str:
     t = " ".join((text or "").split()).strip().strip('"“”').strip()
     return "" if re.fullmatch(r"\W*none\W*", t, re.I) else t

@@ -31,6 +31,8 @@ POOLS: dict[str, tuple[str, ...]] = {
                 "Alright, the other job is done."),
     "failed": ("That one went wrong, sorry.", "Something broke while I was doing that, sorry.", "I couldn't finish that one."),
     "stopped": ("Stopped.", "Okay, dropped it.", "Alright, I've stopped that."),
+    "already_on": ("I'm already on that one.", "Still working on that, I'll tell you when it's done.",
+                   "That one's already underway."),
     "timer": ("Your timer is done{who}.", "Time's up{who}.", "That's your timer{who}."),
     "reminder": ("Reminder{who}: {label}.", "Don't forget{who}: {label}.", "You asked me to remind you{who}: {label}."),
     "summary": ("Want a summary?", "Want to hear how it went?", "Shall I sum it up?"),

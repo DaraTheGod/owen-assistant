@@ -129,6 +129,55 @@ async def test_a_background_notice_is_not_spoken_over_the_user(memory, monkeypat
     assert o.spoken == ["Closing Notepad."]
 
 
+async def test_the_same_request_again_is_not_started_twice(memory, monkeypatch):
+    """2026-12-19: the owner's sentence came back 15 s later and was answered again while the first was still running."""
+    started = []
+
+    async def work(text):
+        started.append(text)
+        await asyncio.sleep(1.2)
+        return "Made it more detailed."
+    again = "please look at what you just drew and make it more detailed with some colour"
+    o = owen(memory, [again, "(wait)"], work, monkeypatch)
+    await asyncio.wait_for(o.conversation(again), 10)
+    assert started == [again]
+    assert o.spoken[1] in phrases.POOLS["already_on"] and o.spoken[-1].endswith("Made it more detailed.")
+
+
+async def test_short_commands_may_repeat(memory, monkeypatch):
+    done = []
+
+    async def work(text):
+        done.append(text)
+        return "Next song."
+    o = owen(memory, ["next song"], work, monkeypatch)
+    await asyncio.wait_for(o.conversation("next song"), 10)
+    assert done == ["next song", "next song"]
+
+
+async def test_a_question_after_you_moved_on_is_not_asked(memory, monkeypatch):
+    o = owen(memory, [], None, monkeypatch)
+    old, new = Request("open Finder"), Request("what time is it")
+    o._latest = new
+    o._news = [("I can't find Finder on this laptop. Did you mean File Explorer?", old), ("The report is ready.", old)]
+    o.attention.set()
+    said = await o._tell_news()
+    assert o.spoken == [said] and said.endswith("The report is ready.") and not o.attention.is_set()
+
+
+def test_the_cloud_copying_an_earlier_sentence_is_caught():
+    from owen.voice.ears import copied
+    earlier = "Hey Owen, please look at what you just draw, and it is not really good yet."
+    situation = f"Window in front: Sketchpad\nUser said: {earlier}\nAssistant said: On it."
+    assert copied("please look at what you just draw, and it is not really good yet.",
+                  "The chat will be locked, you know.", situation)
+    # really said again: the laptop heard it too
+    assert not copied("please look at what you just draw, it is not good yet",
+                      "please look what you just drew it is not good yet", situation)
+    assert not copied("some news", "the chat", situation)                 # short: can't tell
+    assert not copied("open the weather for tomorrow in Phnom Penh", "the chat will be locked", situation)
+
+
 # ---------------------------------------------------------------- the brain
 async def test_each_request_has_its_own_tools(memory, actions):
     reg = ToolRegistry()

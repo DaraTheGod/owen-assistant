@@ -316,8 +316,12 @@ Fixed from these:
   stuck, failed or took 8+ steps, one cheap fast-model reflection writes 0-3 lessons, in the background. The worker's
   facts and the operator's rules get the lessons for the apps/sites named in the goal or in front (as information).
   Control Center > Memory lists them, with "Forget this lesson".
-- Still to do from the plan: no double replies or stale questions; spending shown; then a live lighthouse test and a
-  build.
+- Done (item 6): the double reply at 13:16 was the cloud ears writing down the owner's sentence from its situation
+  (the last few sentences) while the laptop heard room talk. `ears.copied` drops such a hearing. The same request said
+  again while it is still running in the background gets a fixed "I'm already on that one" (no brain call, not started
+  twice; short commands like "next song" still repeat). A background question that comes after the owner moved on is not
+  asked (it stays in the notification).
+- Still to do from the plan: spending shown; then a live lighthouse test and a build.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

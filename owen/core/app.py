@@ -756,11 +756,16 @@ class Owen:
         elif pieces is not None and any(job is not None for job in pieces.cloud):
             better = await pieces.better(len(pieces.texts))
         else:
-            from owen.voice.ears import hear
-            better = await hear(self.llm, audio, self._situation(),
+            from owen.voice.ears import copied, hear
+            situation = self._situation()
+            better = await hear(self.llm, audio, situation,
                                 name=self.cfg.get("assistant", {}).get("name", "Owen"))
             if hasattr(self, "_marks"):
                 self._marks["ears"] = time.monotonic()
+            if better and copied(better, text, situation):
+                log.info("ears wrote down an earlier sentence, not this audio: %r (laptop heard %r) - ignored",
+                         better, text)
+                better = None
         if better and better != text:
             log.info("ears: %r (laptop heard %r)", better, text)
         from owen.voice.ears import differs
@@ -1098,14 +1103,30 @@ class Owen:
                 yes = await self._ask(summary)
                 if not answer.done():
                     answer.set_result(yes)
-        if self._news:
+        while self._news:
             said, req = self._news.pop(0)
+            if req is not self._latest and said.rstrip().endswith("?"):
+                # its question came after they had moved on: asking it now would only interrupt (it stays in the
+                # notification, and the task can be picked up again by asking)
+                log.info("stale question from the background, not asked: %s", said[:120])
+                said = ""
+                continue
             if req is not self._latest:          # they asked other things since: say that this is the earlier one
                 said = f"{phrases.pick('back_to')} {said}"
             await self.say(said)
+            break
         if not self._news and not self._asks:
             self.attention.clear()
         return said
+
+    def _still_on(self, text: str) -> Request | None:
+        """A background request that says the same as `text` and is still running (a sentence heard twice, or said
+        again while waiting). Short commands ('next', 'louder') are meant to repeat."""
+        from owen.voice.ears import same_words
+        if len(text.split()) < 4:
+            return None
+        return next((r for r in self._jobs_open if r.work is not None and not r.work.done()
+                     and same_words(r.text, text)), None)
 
     def _stop_background(self) -> bool:
         """"Stop" with nothing else going on ends the job started last."""
@@ -1189,6 +1210,12 @@ class Owen:
             rest = split_wake(text)
             if rest:
                 text = rest
+            if (same := self._still_on(text)) is not None:
+                # the same request again while it is still running: don't start it twice, don't ask the brain
+                log.info("asked again while still on it (%.0f s in): %r", time.monotonic() - same.started, text)
+                await self.say(phrases.pick("already_on"))
+                timeout = v.get("follow_up_seconds", 8)
+                continue
             req = self._latest = Request(text)
 
             async def work(req: Request = req) -> str:

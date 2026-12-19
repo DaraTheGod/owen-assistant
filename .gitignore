@@ -11,3 +11,6 @@ dist/
 # Private: about the user, never in the public repo
 PROFILE.md
 profile.md
+config.local.yaml
+.claude/settings.local.json
+*.local.json

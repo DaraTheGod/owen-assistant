@@ -21,15 +21,17 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView, QComboBox,
 )
 
+from owen import __version__
 from owen.core import startup
-from owen.core.config import DATA, ROOT
-from owen.core.settings_io import env_is_set, save_yaml_values, set_env_value
+from owen.core.config import DATA, ROOT, settings_file
+from owen.core.settings_io import env_is_set, save_local_values, save_yaml_values, set_env_value
 
 if TYPE_CHECKING:
     from owen.core.app import Owen
 
 log = logging.getLogger(__name__)
-CONFIG = ROOT / "config.yaml"
+CONFIG = settings_file()       # config.local.yaml in a git checkout, so config.yaml stays public
+REPO = "https://github.com/DaraTheGod/owen-assistant"
 ENV = ROOT / ".env"
 
 STYLE = """
@@ -225,7 +227,7 @@ class FormPage(QWidget):
         if not changes:
             return
         try:
-            save_yaml_values(CONFIG, changes)
+            (save_local_values if CONFIG.name == "config.local.yaml" else save_yaml_values)(CONFIG, changes)
         except (KeyError, ValueError, OSError) as e:
             QMessageBox.warning(self, "Owen", f"Couldn't save: {e}")
             return
@@ -545,12 +547,14 @@ class ControlCenter(QWidget):
     def _about(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.addWidget(QLabel("Owen", objectName="h1"))
-        txt = QLabel("A calm, capable desktop voice assistant.<br>"
+        lay.addWidget(QLabel(f"Owen {__version__}", objectName="h1"))
+        txt = QLabel("A calm, capable desktop voice assistant. Open source (MIT): "
+                     f'<a href="{REPO}">{REPO.removeprefix("https://")}</a><br>'
                      f"Config: {CONFIG}<br>Data: {DATA}<br><br>"
                      "Say “open your settings” or double-click the tray icon to open this window.",
                      objectName="muted")
         txt.setWordWrap(True)
+        txt.setOpenExternalLinks(True)
         lay.addWidget(txt)
         lay.addStretch()
         return w

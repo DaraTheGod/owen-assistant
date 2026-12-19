@@ -7,8 +7,11 @@
 ; The same id as every earlier install (Inno's default was the name), so a new setup replaces the old one.
 AppId=Owen
 AppName=Owen
-AppVersion=1.0
-AppPublisher=Owen Assistant
+; Keep in step with owen/__init__.py __version__ (a test checks).
+AppVersion=0.1.0
+AppPublisher=Owen contributors
+AppPublisherURL=https://github.com/DaraTheGod/owen-assistant
+LicenseFile=..\LICENSE
 DefaultDirName={localappdata}\Programs\Owen
 DefaultGroupName=Owen
 PrivilegesRequired=lowest
@@ -37,6 +40,7 @@ Source: "..\dist\Owen\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 ; Default settings: never overwrite the user's own copy on upgrade.
 Source: "..\config.yaml"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "..\.env.example"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 ; Optional custom wake word, if you trained one (see docs\wake-word.md).
 Source: "..\models\*.onnx"; DestDir: "{app}\models"; Flags: skipifsourcedoesntexist onlyifdoesntexist
 

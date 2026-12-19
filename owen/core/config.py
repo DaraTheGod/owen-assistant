@@ -52,14 +52,36 @@ def upgrade(cfg: dict[str, Any]) -> dict[str, Any]:
     return cfg
 
 
+def merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """`over` wins, section by section."""
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def settings_file(root: Path | None = None) -> Path:
+    """Where the Control Center saves. A git checkout (the public repo) keeps personal settings in the git-ignored
+    config.local.yaml, so config.yaml stays general for everyone; an installed Owen saves to its own config.yaml."""
+    root = root or ROOT
+    return root / ("config.local.yaml" if (root / ".git").exists() else "config.yaml")
+
+
 def load_config(path: Path | None = None) -> dict[str, Any]:
     # .env wins over Windows' own environment variables: a key replaced in the Control Center (which writes .env)
     # must not come back as the old one after a restart (2026-12-19: an expired OPENROUTER_API_KEY was also set
     # in Windows, so the new key in .env would have been ignored at every start).
     load_dotenv(ROOT / ".env", override=True)
     DATA.mkdir(exist_ok=True)
-    with open(path or ROOT / "config.yaml", encoding="utf-8") as f:
-        return upgrade(_expand_env(yaml.safe_load(f) or {}))
+    path = path or ROOT / "config.yaml"
+    with open(path, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    # Personal settings (your folders, names, city) go in config.local.yaml next to it: git-ignored, never public.
+    local = path.with_name("config.local.yaml")
+    if local.exists():
+        with open(local, encoding="utf-8") as f:
+            cfg = merge(cfg, yaml.safe_load(f) or {})
+    return upgrade(_expand_env(cfg))
 
 
 def setup_logging(level: int = logging.INFO) -> None:

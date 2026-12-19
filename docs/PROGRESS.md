@@ -1,6 +1,6 @@
 # Owen — progress
 
-Last updated: 2026-12-18 · Tests: **492 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
+Last updated: 2026-12-19 · Version 0.1.0 · Tests: **705 passed** · Spec: [PLAN.md](PLAN.md) (§15 = phases)
 
 ## Build phases (PLAN §15)
 
@@ -341,6 +341,21 @@ Fixed from these:
 - Known: one test (`test_a_background_job_asks_before_it_sends_and_default_is_no`) timed out once while the laptop was
   busy (suite took 172 s instead of 50 s); it passes on its own and in the next full run.
 
+## Open source, v0.1.0 (2026-12-19)
+- Files: `LICENSE` (MIT), `README.md` (rewritten for everyone: install, safety, privacy, build), `CONTRIBUTING.md`,
+  `SECURITY.md` (private reports through GitHub), `CHANGELOG.md`, `.github/` (tests on windows-latest for every push
+  and pull request, issue and PR templates). `owen.__version__ = "0.1.0"`, on the About page and in the installer
+  (`AppVersion`, `LicenseFile`; LICENSE is installed).
+- Private stays private: `config.local.yaml` (git-ignored) is read on top of `config.yaml`. In a git checkout the
+  Control Center saves there (`config.settings_file`), so the public `config.yaml` stays general; the installed Owen
+  keeps its own `config.yaml`, `.env` and `data\`. The owner's folders moved there. `.env`, `PROFILE.md`, `data/`
+  stay ignored; `tests/test_public_repo.py` fails if they are tracked or personal values reach `config.yaml`.
+- Removed a pasted chat wrapper from the top and end of `PLAN.md`. History scan (77 commits): no keys, `.env`,
+  profile or data ever committed; author email is the GitHub noreply.
+- To do on GitHub (owner): turn on private vulnerability reporting (Settings > Code security), add a description
+  and topics, then a v0.1.0 release with `OwenSetup.exe`. The first Actions run may need fixes (CI has no sound
+  card or screen).
+
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:
    - Not run live yet: zoom, "stuck on screen, then the agent looks up how"; everything by the user's own voice.
@@ -391,7 +406,7 @@ Fixed from these:
 - Reading (2026-12-17): `_reader.py` takes the whole text of the page/document in front through UI Automation (not a screenshot); passwords and keys are hidden. The operator has `read_page` and goes on over next pages/links. `summarize_document` with no source used to read only Owen's own browser or 40 visible names. Live: 65,201-character article in 1 s, summary in 3 s; two articles read and compared in 11-24 s.
 - Web search: DuckDuckGo now answers with a robot check, so `look_up` had stopped working. Search goes through OpenRouter's web plugin (parallel engine, ~$0.001 per search); DuckDuckGo is only the fallback. New `research` tool: 4 searches, up to 8 pages read, one summary (~10 s, about 1 cent).
 - Not tested for reading: Word, PDF viewer, Telegram. Apps that expose no text fall back to the picture plus scrolling. Text over 200,000 characters is cut.
-- Coding tools: `_win.find_program` finds VS Code and Claude Code when they are not on PATH; `coding.project_dirs` = D:/Dara and ~/source/repos (repo and installed config). `project_info` (read-only) gives the project's real commands so the model doesn't guess. Cancel stops the whole process tree. Live-tested: opening a folder in VS Code, a real Claude Code fix on a throwaway repo, then its tests. When a command turns out to be a web server, `_servers.py` notices its page, opens it and says so. The coding agent edits files but can't run commands.
+- Coding tools: `_win.find_program` finds VS Code and Claude Code when they are not on PATH; `coding.project_dirs` = the owner's own folders (in the git-ignored `config.local.yaml` and the installed config). `project_info` (read-only) gives the project's real commands so the model doesn't guess. Cancel stops the whole process tree. Live-tested: opening a folder in VS Code, a real Claude Code fix on a throwaway repo, then its tests. When a command turns out to be a web server, `_servers.py` notices its page, opens it and says so. The coding agent edits files but can't run commands.
 - 2026-12-17: the NEXUS Island widget (always on top, top centre) lay over YouTube's search box and took Owen's clicks. Every operator click now checks which window would receive it (`_input.clear_point`), uses an uncovered spot of the control, or focuses/presses the control directly.
 - Operator, live: renaming a file in File Explorer works and no longer asks for a "yes" (Enter after typed text still asks in every other app). "Go back" on YouTube worked but took 17 s.
 - Talking over Owen (`owen/voice/aec.py`): echo canceller + detector. Tested with simulated voices and the laptop's real echo; needs the user's own voice. `voice.barge_in: false` turns it off. Confirm questions can't be interrupted; their yes/no uses local Whisper only.

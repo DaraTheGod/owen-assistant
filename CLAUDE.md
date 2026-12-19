@@ -29,7 +29,7 @@ Repo: github.com/DaraTheGod/owen-assistant (open source, so original persona, no
 
 ## Commands (PowerShell; Bash is blocked from running .venv python by a hook)
 ```powershell
-Set-Location d:\Dara\myjarvis; $env:PYTHONIOENCODING='utf-8'
+$env:PYTHONIOENCODING='utf-8'                # run from the repo folder
 & .venv\Scripts\python.exe -m pytest -q 2>$null | Select-String -Pattern "^E |FAILED|passed|failed" | Select-Object -First 20
 & .venv\Scripts\python.exe main.py          # voice mode
 & .venv\Scripts\python.exe main.py --text   # typed mode

@@ -1,10 +1,3 @@
-<ide_opened_file>The user opened the file d:\Dara\myjarvis\.env in the IDE. This may or may not be related to the current task.</ide_opened_file> i tested and it works
-
-setup.exe once installed it should open with my laptop open bit also have option turn on or off with laptop open.
-
-and here is the claude update
-
-<pasted_content id="badd">
 # JARVIS — Personal Voice Assistant for Windows
 
 > Spec for Claude Code. Build it **one phase at a time** (see "Build phases").
@@ -363,6 +356,3 @@ Barge-in (interrupting him mid-sentence), talking to Jarvis in languages other t
 - Ask me before adding a heavy dependency or changing this plan.
 - General rule: if I can do something with my mouse and keyboard on my laptop, Jarvis should be able to do it too. Use an official API only when it's free and clearly more reliable; otherwise control the app like a human (URIs → shortcuts → UI Automation → vision).
 - Keep secrets only in `.env` (git-ignored). Never log message contents of emails/Telegram beyond what's needed.
-</pasted_content id="badd">
-
-also no need to track any version cuz i just use it myself. just follow and finish each phase. so please continue and i will give u the git repo. and do u have any question?

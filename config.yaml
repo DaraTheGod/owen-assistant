@@ -74,7 +74,7 @@ voice:
   finished_silence_seconds: 1.2  # enough quiet when the sentence sounds finished (raise if Owen cuts you off)
   silence_seconds: 1.0    # stop recording after this much quiet; a complete short command ends sooner
   stt_beam_size: 5        # 1 = fastest, 5 = more accurate English
-  stt_vocabulary: []      # extra names Owen should hear right, e.g. [Dara, Canva, Figma]
+  stt_vocabulary: []      # extra names Owen should hear right, e.g. [Canva, Figma]
   max_continuations: 2    # keep listening when you stop on "and..." / "the..." / "um..."
   continue_wait_seconds: 2.5
   max_record_seconds: 60  # longest single request (a list of several jobs can take 30 s or more)
@@ -118,7 +118,7 @@ proactive:                # Owen speaks up on his own (toast only while focus/ga
 
 coding:
   agent: claude           # coding agent CLI for "fix the bug in X": claude (Claude Code) or aider
-  project_dirs: ["D:/Dara", "~/source/repos"]  # folders that hold your projects; empty = ~/Projects, ~/source/repos ...
+  project_dirs: []        # folders that hold your projects; empty = ~/Projects, ~/source/repos ... (yours: config.local.yaml)
   open_vscode: true       # open the project in VS Code when a coding task starts
   timeout_minutes: 30     # stop a coding task that runs longer than this
 

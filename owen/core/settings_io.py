@@ -11,6 +11,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 _KEY = re.compile(r"^(?P<indent>\s*)(?P<key>[A-Za-z0-9_\-]+)\s*:(?P<rest>.*)$")
 
 
@@ -139,6 +141,23 @@ def save_yaml_values(file: Path, changes: dict[tuple[str, ...], Any]) -> None:
         except KeyError:
             text = add_yaml_scalar(text, list(path), value)   # a setting newer than this config.yaml
     file.write_text(text, encoding="utf-8")
+
+
+LOCAL_HEADER = "# Your own settings, read on top of config.yaml. Git-ignored: never in the public repo.\n"
+
+
+def save_local_values(file: Path, changes: dict[tuple[str, ...], Any]) -> None:
+    """Save into config.local.yaml: only what differs from config.yaml, any section, the file made when missing.
+    It holds raw values (never the expanded in-memory config), so writing it whole is safe."""
+    data = (yaml.safe_load(file.read_text(encoding="utf-8")) or {}) if file.exists() else {}
+    for path, value in changes.items():
+        node = data
+        for key in path[:-1]:
+            if not isinstance(node.get(key), dict):
+                node[key] = {}
+            node = node[key]
+        node[path[-1]] = value
+    file.write_text(LOCAL_HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
 _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")

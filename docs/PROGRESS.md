@@ -337,13 +337,13 @@ Fixed from these:
   opens the file; a website or web app (Canva, Figma...) gets the files and the steps to upload them. The check looks at
   the picture itself, so it works for every app. "Draw X in Paint" = made at once, opened in Paint (live: 46 s,
   $0.022); the mouse draws only when the owner asks for drawing by hand.
-- Installed build: 974e935 (17:05), running.
+- Installed build: 0.1.0 (18:02), running.
 - Known: one test (`test_a_background_job_asks_before_it_sends_and_default_is_no`) timed out once while the laptop was
   busy (suite took 172 s instead of 50 s); it passes on its own and in the next full run.
 
 ## Open source, v0.1.0 (2026-12-19)
 - Files: `LICENSE` (MIT), `README.md` (rewritten for everyone: install, safety, privacy, build), `CONTRIBUTING.md`,
-  `SECURITY.md` (private reports through GitHub), `CHANGELOG.md`, `.github/` (tests on windows-latest for every push
+  `SECURITY.md` (ask for a private contact, no details in issues), `CHANGELOG.md`, `.github/` (tests on windows-latest for every push
   and pull request, issue and PR templates). `owen.__version__ = "0.1.0"`, on the About page and in the installer
   (`AppVersion`, `LicenseFile`; LICENSE is installed).
 - Private stays private: `config.local.yaml` (git-ignored) is read on top of `config.yaml`. In a git checkout the
@@ -352,8 +352,8 @@ Fixed from these:
   stay ignored; `tests/test_public_repo.py` fails if they are tracked or personal values reach `config.yaml`.
 - Removed a pasted chat wrapper from the top and end of `PLAN.md`. History scan (77 commits): no keys, `.env`,
   profile or data ever committed; author email is the GitHub noreply.
-- To do on GitHub (owner): turn on private vulnerability reporting (Settings > Code security), add a description
-  and topics, then a v0.1.0 release with `OwenSetup.exe`. The first Actions run passed on windows-latest.
+- v0.1.0 tagged; the owner makes the GitHub release with `OwenSetup.exe` (built and installed 18:02). The owner skips the
+  GitHub description and private reporting settings. The first Actions run passed on windows-latest.
 
 ## Next steps, in order
 0. Agent work (2026-12-17), still open:

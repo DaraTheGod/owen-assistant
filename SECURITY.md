@@ -4,10 +4,10 @@ Owen can click, type, send messages and run commands on a real computer, so secu
 
 ## Reporting a problem
 
-Please **do not** open a public issue for a security problem.
+Please **do not** put the details of a security problem in a public issue.
 
-Report it privately through GitHub: go to the repository's **Security** tab and choose
-**Report a vulnerability**. Include what you did, what Owen did, and the smallest way to repeat it.
+Instead, open an issue titled **"Security contact"** with no details. The owner will reply with a private way to
+send them. Then include what you did, what Owen did, and the smallest way to repeat it.
 
 You will get an answer as soon as possible. Once a fix is released, you will be credited unless you prefer not to be.
 
@@ -22,4 +22,4 @@ Examples of problems we want to hear about:
 
 ## Supported versions
 
-Only the latest release gets security fixes while Owen is in version 0.x.
+Only the latest release (now 0.1.0) gets security fixes.

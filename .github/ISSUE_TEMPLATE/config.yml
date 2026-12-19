@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security problem
-    url: https://github.com/DaraTheGod/owen-assistant/security/advisories/new
-    about: Please report security problems privately, not as an issue.
+    url: https://github.com/DaraTheGod/owen-assistant/blob/main/SECURITY.md
+    about: Read this first. Never put the details of a security problem in an issue.

@@ -16,7 +16,7 @@ you would: it opens apps and websites, reads the screen, clicks and types, and a
   smarter one only when needed. The Control Center shows what you spent today and this month.
 - **Safe by default:** anything that sends, deletes, pays or runs commands waits for your spoken "yes".
 
-> Owen is a personal project shared as open source. It is young (version 0.x): expect rough edges, and
+> Owen is a personal project shared as open source. It is young (version 0.1.0, the first release): expect rough edges, and
 > read [Safety](#safety) before you let it work on your accounts.
 
 ## Requirements
@@ -143,7 +143,7 @@ tests/            pytest suite (fake model)
 
 - Bugs and ideas: [open an issue](https://github.com/DaraTheGod/owen-assistant/issues).
 - Code: read [CONTRIBUTING.md](CONTRIBUTING.md).
-- Security problems: please report them privately, as described in [SECURITY.md](SECURITY.md).
+- Security problems: never post the details publicly; see [SECURITY.md](SECURITY.md).
 
 ## License
 
